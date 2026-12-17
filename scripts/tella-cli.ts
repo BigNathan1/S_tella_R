@@ -4,6 +4,7 @@
  * Commands:
  *   pnpm tella status
  *   pnpm tella muxed --user <handle> [--network testnet|mainnet]
+ *   pnpm tella decode <W...> [--json] [--network testnet|mainnet]
  *   pnpm tella policy --owner <G...> [--network testnet|mainnet]
  *   pnpm tella send --to <@user|G...|W...> --usdc <amount> [--dry-run] [--network testnet|mainnet]
  */
@@ -131,6 +132,111 @@ async function cmdMuxed(args: string[]) {
       2,
     ),
   );
+}
+
+function getPositionalArg(args: string[], flagsWithValues: Set<string>): string | null {
+  for (let i = 0; i < args.length; i += 1) {
+    const token = args[i];
+    if (flagsWithValues.has(token)) {
+      i += 1;
+      continue;
+    }
+    if (token.startsWith("-")) {
+      continue;
+    }
+    return token;
+  }
+  return null;
+}
+
+function resolveDecodeNetwork(
+  args: string[],
+  routerContractId: string,
+): "TESTNET" | "PUBLIC" {
+  const flag = getFlag(args, "--network")?.toLowerCase();
+  if (flag === "testnet") return "TESTNET";
+  if (flag === "mainnet" || flag === "public") return "PUBLIC";
+
+  const main = mainnetManifest as ExtendedManifest;
+  const test = testnetManifest as ExtendedManifest;
+  if (
+    routerContractId === main.depositRouterContractId ||
+    routerContractId === main.contractId
+  ) {
+    return "PUBLIC";
+  }
+  if (
+    routerContractId === test.depositRouterContractId ||
+    routerContractId === test.contractId
+  ) {
+    return "TESTNET";
+  }
+  return resolveNetwork(args);
+}
+
+async function cmdDecode(args: string[]) {
+  const rawAddress = getPositionalArg(args, new Set(["--network"]));
+  if (!rawAddress) {
+    throw new Error(
+      "Usage: pnpm tella decode <W... 69-char muxed contract address> [--json] [--network testnet|mainnet]",
+    );
+  }
+
+  const address = rawAddress.trim();
+  if (!address.startsWith("W")) {
+    throw new Error(
+      `Invalid muxed contract address: expected a CAP-0084 "W..." address, got "${address}"`,
+    );
+  }
+  if (address.length !== 69) {
+    throw new Error(
+      `Invalid muxed contract address: expected 69 characters, got ${address.length}`,
+    );
+  }
+
+  let decoded: { contractId: string; muxedId: bigint };
+  try {
+    decoded = decodeMuxedContractAddress(address);
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    throw new Error(`Invalid muxed contract address: ${reason}`);
+  }
+
+  if (!StrKey.isValidContract(decoded.contractId)) {
+    throw new Error(
+      `Decoded router contract ID is invalid: "${decoded.contractId}"`,
+    );
+  }
+
+  const network = resolveDecodeNetwork(args, decoded.contractId);
+  const explorerNet = network === "PUBLIC" ? "public" : "testnet";
+  const stellarExpertUrl = `https://stellar.expert/explorer/${explorerNet}/contract/${decoded.contractId}`;
+  const muxedIdStr = decoded.muxedId.toString();
+
+  if (args.includes("--json")) {
+    console.log(
+      JSON.stringify(
+        {
+          standard: "CAP-0084 / Protocol 30 (Bell)",
+          network,
+          muxedAddress: address,
+          routerContractId: decoded.contractId,
+          muxedId: muxedIdStr,
+          stellarExpertUrl,
+        },
+        null,
+        2,
+      ),
+    );
+    return;
+  }
+
+  console.log("CAP-0084 Muxed Contract Address (Protocol 30)");
+  console.log(`  Muxed Address    : ${address}`);
+  console.log(`  Router Contract  : ${decoded.contractId}`);
+  console.log(`  Muxed ID (u64)   : ${muxedIdStr}`);
+  console.log(`  Network          : ${network}`);
+  console.log(`  Stellar Expert   : ${stellarExpertUrl}`);
 }
 
 async function cmdPolicy(args: string[]) {
@@ -287,6 +393,8 @@ Commands:
       Check live Mainnet & Testnet Protocol 30 RPC + SEP-55 contract provenance
   pnpm tella muxed --user <@handle> [--network testnet|mainnet]
       Derive a deterministic CAP-0084 Protocol 30 W... muxed deposit address
+  pnpm tella decode <W...> [--json] [--network testnet|mainnet]
+      Decode a CAP-0084 W... muxed contract address into router C..., muxedId & Stellar Expert URL
   pnpm tella policy --owner <G...> [--network testnet|mainnet]
       Query live on-chain TellaPolicyContract spend caps & freeze state
   pnpm tella send --to <@handle|G...|W...> --usdc <amount> [--dry-run]
@@ -302,6 +410,9 @@ async function main() {
       break;
     case "muxed":
       await cmdMuxed(rest);
+      break;
+    case "decode":
+      await cmdDecode(rest);
       break;
     case "policy":
       await cmdPolicy(rest);
