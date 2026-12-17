@@ -16,7 +16,11 @@ export {};
 import { Horizon } from "@stellar/stellar-sdk";
 import { horizonUrl, usdcAsset } from "@/lib/wallet/network";
 import { getPolicyContractId } from "@/lib/wallet/policy-contract";
-import { pollContractEvents } from "@/lib/wallet/rpc";
+import {
+  pollContractEvents,
+  redactUrl,
+  sanitizeRpcError,
+} from "@/lib/wallet/rpc";
 import type { IncomingPayment } from "@/lib/wallet/stellar-stream";
 
 const APP_BASE_URL = requireEnv("APP_BASE_URL");
@@ -117,7 +121,9 @@ async function runRpcEventPoller(contractId: string): Promise<void> {
         nextLedger = batch.latestLedger + 1;
       }
     } catch (err) {
-      console.error("[stellar-stream-worker] RPC poll error", err);
+      console.error("[stellar-stream-worker] RPC poll error", {
+        error: sanitizeRpcError(err),
+      });
     }
 
     await new Promise((resolve) => setTimeout(resolve, RPC_POLL_INTERVAL_MS));
@@ -131,7 +137,7 @@ async function runHorizonStream(): Promise<void> {
 
   console.log("[stellar-stream-worker] starting Horizon USDC-filtered stream", {
     cursor,
-    horizon: horizonUrl(),
+    horizon: redactUrl(horizonUrl()),
     asset: `${configuredUsdc.code}:${configuredUsdc.issuer.slice(0, 6)}…`,
   });
 
@@ -167,7 +173,10 @@ async function runHorizonStream(): Promise<void> {
         void forwardPayment(payment);
       },
       onerror: (event) => {
-        console.error("[stellar-stream-worker] stream error", event);
+        console.error("[stellar-stream-worker] stream error", {
+          horizon: redactUrl(horizonUrl()),
+          error: sanitizeRpcError(event),
+        });
       },
     });
 }
@@ -181,11 +190,12 @@ async function main() {
     return;
   }
 
-  if (contractId && (eventSource === "both" || eventSource === "rpc" || process.env.STELLAR_USE_POLICY_CONTRACT === "true")) {
-    // Run BOTH the Stellar RPC getEvents poller (tella-policy contract sends &
-    // hold releases) AND the Horizon USDC-filtered stream (external USDC
-    // deposits from exchanges/wallets) in parallel. /api/internal/stellar-payment
-    // deduplicates by operationId so recipients always get one instant alert.
+  if (
+    contractId &&
+    (eventSource === "both" ||
+      eventSource === "rpc" ||
+      process.env.STELLAR_USE_POLICY_CONTRACT === "true")
+  ) {
     await Promise.all([runRpcEventPoller(contractId), runHorizonStream()]);
     return;
   }
@@ -194,6 +204,8 @@ async function main() {
 }
 
 main().catch((err) => {
-  console.error("[stellar-stream-worker] fatal", err);
+  console.error("[stellar-stream-worker] fatal", {
+    error: sanitizeRpcError(err),
+  });
   process.exit(1);
 });

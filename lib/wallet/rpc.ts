@@ -6,6 +6,46 @@ import { stellarRpcUrl } from "@/lib/wallet/network";
  * polling (preferred over Horizon for Soroban contracts and Protocol 27+).
  */
 
+/**
+ * Strips path segments (e.g. Validation Cloud `/v1/<apiKey>` or QuickNode token
+ * paths), query parameters (`?api_key=...`), fragments, and basic-auth userinfo
+ * from an HTTP(S)/WS(S) URL, preserving only `protocol + "//" + hostname`.
+ */
+export function redactUrl(rawUrl: string): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return "";
+  try {
+    const parsed = new URL(trimmed);
+    return `${parsed.protocol}//${parsed.hostname}`;
+  } catch {
+    return trimmed.replace(
+      /\b([a-zA-Z][a-zA-Z0-9+.-]*:\/\/)(?:[^/\s@]+@)?([^/:\s?#]+)(?::\d+)?[^\s"'<>]*/g,
+      "$1$2",
+    );
+  }
+}
+
+/**
+ * Replaces any embedded URLs inside error messages/stacks with `redactUrl(...)`
+ * so provider API keys in RPC or Horizon URLs never leak into Fly.io or Vercel
+ * logs.
+ */
+export function sanitizeRpcError(err: unknown): string {
+  const raw =
+    err instanceof Error
+      ? `${err.name}: ${err.message}`
+      : typeof err === "string"
+        ? err
+        : (() => {
+            try {
+              return JSON.stringify(err);
+            } catch {
+              return String(err);
+            }
+          })();
+  return raw.replace(/https?:\/\/[^\s"'<>)\]]+/gi, (match) => redactUrl(match));
+}
+
 let _rpcServer: rpc.Server | null = null;
 
 export function getStellarRpc(): rpc.Server {
@@ -22,13 +62,22 @@ export interface RpcHealthSummary {
 }
 
 export async function getRpcHealth(): Promise<RpcHealthSummary> {
-  const health = await getStellarRpc().getHealth();
-  return {
-    status: health.status,
-    latestLedger: health.latestLedger,
-    oldestLedger: health.oldestLedger,
-    ledgerRetentionWindow: health.ledgerRetentionWindow,
-  };
+  try {
+    const health = await getStellarRpc().getHealth();
+    return {
+      status: health.status,
+      latestLedger: health.latestLedger,
+      oldestLedger: health.oldestLedger,
+      ledgerRetentionWindow: health.ledgerRetentionWindow,
+    };
+  } catch (err) {
+    const message = sanitizeRpcError(err);
+    console.error("[stellar-rpc] getHealth failed", {
+      rpc: redactUrl(stellarRpcUrl()),
+      error: message,
+    });
+    throw new Error(message);
+  }
 }
 
 export interface DecodedPolicyEvent {
@@ -78,7 +127,18 @@ export async function pollContractEvents({
         limit,
       };
 
-  const res = await server.getEvents(request);
+  let res: rpc.Api.GetEventsResponse;
+  try {
+    res = await server.getEvents(request);
+  } catch (err) {
+    const message = sanitizeRpcError(err);
+    console.error("[stellar-rpc] getEvents failed", {
+      rpc: redactUrl(stellarRpcUrl()),
+      contractId,
+      error: message,
+    });
+    throw new Error(message);
+  }
   const events: DecodedPolicyEvent[] = res.events.map((ev) => {
     const decodedTopics = ev.topic.map((t) => scValToNative(t));
     const topicName =
