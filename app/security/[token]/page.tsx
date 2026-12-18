@@ -1,5 +1,6 @@
 import { loadResetContext } from "@/lib/security/reset-tokens";
 import { userHasCredential } from "@/lib/webauthn/repository";
+import { listRecentSecurityAuditEvents } from "@/lib/security/audit-log";
 import { returnTarget, asProvider } from "@/lib/messaging/return-link";
 import { ConfirmShell } from "@/app/confirm/[token]/confirm-shell";
 import { SecurityClient } from "./security-client";
@@ -42,13 +43,17 @@ export default async function SecurityPage({
     );
   }
 
-  const hasPasskey = await userHasCredential(ctx.user.id);
+  const [hasPasskey, auditEvents] = await Promise.all([
+    userHasCredential(ctx.user.id),
+    listRecentSecurityAuditEvents(ctx.user.id, 10),
+  ]);
 
   return (
     <ConfirmShell>
       <SecurityClient
         token={token}
         hasPasskey={hasPasskey}
+        auditEvents={auditEvents}
         isFirstTime={!ctx.user.pin_hash}
         returnTo={returnTarget(ctx.user, asProvider(ctx.token.payload?.origin))}
       />

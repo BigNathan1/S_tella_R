@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReturnTarget } from "@/lib/messaging/return-link";
+import type { SecurityAuditEntry } from "@/lib/security/audit-log";
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 
@@ -22,11 +23,13 @@ type Stage =
 export function SecurityClient({
   token,
   hasPasskey,
+  auditEvents = [],
   isFirstTime = false,
   returnTo,
 }: {
   token: string;
   hasPasskey: boolean;
+  auditEvents?: SecurityAuditEntry[];
   isFirstTime?: boolean;
   returnTo: ReturnTarget;
 }) {
@@ -59,12 +62,36 @@ export function SecurityClient({
             transition={{ duration: 0.22, ease: EASE }}
           >
             {stage.kind === "form" && (
-              <ResetForm
-                token={token}
-                hasPasskey={hasPasskey}
-                isFirstTime={isFirstTime}
-                onStageChange={setStage}
-              />
+              <>
+                <ResetForm
+                  token={token}
+                  hasPasskey={hasPasskey}
+                  isFirstTime={isFirstTime}
+                  onStageChange={setStage}
+                />
+                {auditEvents.length > 0 && (
+                  <div className="mt-6 border-t border-ink-200/70 pt-5 space-y-2.5">
+                    <h2 className="text-xs font-semibold uppercase tracking-[0.16em] text-ink-400">
+                      Recent Security Activity
+                    </h2>
+                    <ul className="space-y-1.5 text-xs">
+                      {auditEvents.map((ev) => (
+                        <li
+                          key={ev.id}
+                          className="flex items-center justify-between rounded-xl border border-ink-200/60 bg-surface-50 px-3 py-2"
+                        >
+                          <span className="font-medium text-ink-900">
+                            {ev.event_type.replace(/_/g, " ")}
+                          </span>
+                          <span className="font-mono text-[11px] text-ink-400">
+                            {new Date(ev.created_at).toLocaleString()}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </>
             )}
             {stage.kind === "working" && <WorkingView />}
             {stage.kind === "done" && (
