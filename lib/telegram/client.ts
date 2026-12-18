@@ -244,3 +244,41 @@ export function verifyTelegramSecret(headerValue: string | null): boolean {
 
   return timingSafeEqual(a, b);
 }
+
+/**
+ * Uploads an in-memory text/CSV/JSON document via Telegram `sendDocument`.
+ */
+export async function sendTelegramDocument({
+  to,
+  filename,
+  content,
+  mimeType = "text/csv",
+  caption,
+}: {
+  to: string;
+  filename: string;
+  content: string;
+  mimeType?: string;
+  caption?: string;
+}): Promise<string> {
+  const form = new FormData();
+  form.append("chat_id", to);
+  form.append(
+    "document",
+    new Blob([content], { type: mimeType }),
+    filename,
+  );
+  if (caption) {
+    form.append("caption", caption);
+  }
+
+  const res = await fetch(`${API_BASE}/bot${botToken()}/sendDocument`, {
+    method: "POST",
+    body: form,
+  });
+  const data = (await res.json()) as TelegramResponse;
+  if (!data.ok) {
+    throw new Error(`Telegram sendDocument failed: ${data.description ?? "unknown error"}`);
+  }
+  return String(data.result?.message_id ?? "");
+}
