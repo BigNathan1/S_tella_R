@@ -459,6 +459,45 @@ fn authorize_delegate_rejects_unbounded_allowlist() {
     );
 }
 
+#[test]
+fn two_step_admin_transfer_emits_events_and_enforces_pending_auth() {
+    let (env, admin, _, _, _, new_admin, _, contract_id) = setup_env();
+    let client = TellaPolicyContractClient::new(&env, &contract_id);
+
+    // Accepting with no pending admin must fail with Unauthorized
+    assert_eq!(client.try_accept_admin(), Err(Ok(Error::Unauthorized)));
+
+    // Step 1: current admin proposes new_admin
+    client.propose_admin(&new_admin);
+    let expected_proposed = AdminProposed {
+        current_admin: admin.clone(),
+        pending_admin: new_admin.clone(),
+    };
+    assert_eq!(
+        env.events().all().filter_by_contract(&contract_id),
+        std::vec![expected_proposed.to_xdr(&env, &contract_id)],
+    );
+    assert_eq!(client.get_pending_admin(), Some(new_admin.clone()));
+    assert_eq!(client.get_admin(), admin);
+
+    // Step 2: new_admin accepts and becomes Admin
+    client.accept_admin();
+    let expected_transferred = AdminTransferred {
+        old_admin: admin,
+        new_admin: new_admin.clone(),
+    };
+    assert_eq!(
+        env.events().all().filter_by_contract(&contract_id),
+        std::vec![expected_transferred.to_xdr(&env, &contract_id)],
+    );
+    assert_eq!(client.get_admin(), new_admin);
+    assert_eq!(client.get_pending_admin(), None);
+
+    // Verify new_admin can now pause the contract
+    client.pause();
+    assert!(client.is_paused());
+}
+
 mod prop_invariants {
     use super::*;
     use proptest::prelude::*;

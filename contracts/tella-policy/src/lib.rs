@@ -54,6 +54,8 @@ const MAX_ALLOWED_RECIPIENTS: u32 = 10;
 pub enum DataKey {
     /// Contract admin (instance storage).
     Admin,
+    /// Pending admin during two-step admin transfer (instance storage).
+    PendingAdmin,
     /// Allowed SEP-41 / SAC token contract address, e.g. Circle USDC SAC (instance storage).
     Token,
     /// Monotonic hold identifier counter (instance storage).
@@ -250,6 +252,24 @@ pub struct ContractUpgradedEvent {
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminProposed {
+    #[topic]
+    pub current_admin: Address,
+    #[topic]
+    pub pending_admin: Address,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct AdminTransferred {
+    #[topic]
+    pub old_admin: Address,
+    #[topic]
+    pub new_admin: Address,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DelegateAuthorized {
     #[topic]
     pub owner: Address,
@@ -390,6 +410,50 @@ impl TellaPolicyContract {
         }
         .publish(&env);
         Ok(())
+    }
+
+    /// Step 1 of two-step admin transfer: current admin proposes `new_admin`.
+    pub fn propose_admin(env: Env, new_admin: Address) -> Result<(), Error> {
+        let current_admin = read_admin(&env)?;
+        current_admin.require_auth();
+
+        env.storage()
+            .instance()
+            .set(&DataKey::PendingAdmin, &new_admin);
+        bump_instance(&env);
+
+        AdminProposed {
+            current_admin,
+            pending_admin: new_admin,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    /// Step 2 of two-step admin transfer: pending admin accepts and becomes `Admin`.
+    pub fn accept_admin(env: Env) -> Result<(), Error> {
+        let old_admin = read_admin(&env)?;
+        let pending_admin: Address = env
+            .storage()
+            .instance()
+            .get(&DataKey::PendingAdmin)
+            .ok_or(Error::Unauthorized)?;
+        pending_admin.require_auth();
+
+        env.storage().instance().set(&DataKey::Admin, &pending_admin);
+        env.storage().instance().remove(&DataKey::PendingAdmin);
+        bump_instance(&env);
+
+        AdminTransferred {
+            old_admin,
+            new_admin: pending_admin,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
+    pub fn get_pending_admin(env: Env) -> Option<Address> {
+        env.storage().instance().get(&DataKey::PendingAdmin)
     }
 
     /// Configures per-owner spend caps, large-send hold threshold, and optional freeze guardian.
