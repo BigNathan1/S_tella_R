@@ -244,3 +244,24 @@ export function verifyTelegramSecret(headerValue: string | null): boolean {
 
   return timingSafeEqual(a, b);
 }
+
+/**
+ * Sends a photo via Telegram `sendPhoto`, gracefully falling back to a plain
+ * text message if image rendering or upload fails.
+ */
+export async function sendPhoto({
+  to,
+  photoUrl,
+  caption,
+}: {
+  to: string;
+  photoUrl: string;
+  caption: string;
+}): Promise<string> {
+  try {
+    return await sendTelegramImage({ to, imageUrl: photoUrl, caption });
+  } catch (err) {
+    console.warn("[telegram] sendPhoto failed, falling back to text", { err });
+    return sendTelegramMessage({ to, body: caption });
+  }
+}

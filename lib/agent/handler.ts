@@ -713,6 +713,25 @@ async function handleOnboardedUser({
     };
   }
 
+  // `/receive` command: returns copyable Stellar USDC address alongside QR card URL.
+  if (stripCommandPrefix(trimmed).toLowerCase() === "receive") {
+    if (!user.wallet_address) {
+      return { reply: pickReply(REPLIES.walletNotReady, { name }) };
+    }
+    const baseUrl = (process.env.APP_BASE_URL || "https://s-tella-r.vercel.app").replace(/\/$/, "");
+    const qrImageUrl = `${baseUrl}/api/notifications/receive-qr?address=${encodeURIComponent(user.wallet_address)}`;
+    return {
+      reply: [
+        `*Receive Stellar USDC (${name})*`,
+        "",
+        `\`${user.wallet_address}\``,
+        "",
+        `Scannable QR card: ${qrImageUrl}`,
+      ].join("\n"),
+      followUp: user.wallet_address,
+    };
+  }
+
   // Tier 0. Taps on our own buttons and the handful of unambiguous typed
   // commands never leave this server: no latency, no cost, and no dependency
   // on a service that may be the thing that is broken. Returns null whenever
