@@ -1,3 +1,26 @@
+import crypto from "node:crypto";
+
+/**
+ * Verifies Meta WhatsApp Cloud API `X-Hub-Signature-256` (`sha256=<hex>`)
+ * in constant time. Fails closed when appSecret or signatureHeader is missing.
+ */
+export function verifyMetaWebhookSignature(
+  rawBody: string,
+  signatureHeader: string | null,
+  appSecret: string | undefined = process.env.META_WHATSAPP_APP_SECRET,
+): boolean {
+  if (!appSecret || !signatureHeader || !signatureHeader.startsWith("sha256=")) {
+    return false;
+  }
+  const expected =
+    "sha256=" +
+    crypto.createHmac("sha256", appSecret).update(rawBody).digest("hex");
+  const a = Buffer.from(signatureHeader);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
+}
+
 /**
  * Whether an inbound WhatsApp webhook with a bad or missing signature may be
  * processed anyway.
