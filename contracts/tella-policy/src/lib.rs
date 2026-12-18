@@ -48,6 +48,7 @@ const PERSISTENT_BUMP_AMOUNT: u32 = LEDGERS_PER_DAY * 120;
 const DAILY_WINDOW_SECS: u64 = 86_400;
 const MAX_HOLD_DURATION_SECS: u64 = 7 * 86_400;
 const MAX_ALLOWED_RECIPIENTS: u32 = 10;
+const MAX_BATCH_RECIPIENTS: u32 = 10;
 
 #[contracttype]
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -136,6 +137,13 @@ pub enum SendResult {
     Held(u64),
 }
 
+#[contracttype]
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BatchTransferItem {
+    pub to: Address,
+    pub amount: i128,
+}
+
 #[contracterror]
 #[derive(Copy, Clone, Debug, Eq, PartialEq)]
 #[repr(u32)]
@@ -156,6 +164,7 @@ pub enum Error {
     DelegateExpired = 14,
     RecipientNotAllowed = 15,
     TooManyAllowedRecipients = 16,
+    InvalidBatch = 17,
 }
 
 #[contractevent]
@@ -570,6 +579,107 @@ impl TellaPolicyContract {
         token_client.transfer(&owner, &to, &amount);
 
         SendExecuted { owner, to, amount }.publish(&env);
+        Ok(SendResult::Executed)
+    }
+
+    /// Bounded multi-recipient batch USDC transfer (max 10 recipients) enforcing
+    /// outer-layer `owner.require_auth()`, freeze state, per-transfer cap, and
+    /// atomic rolling 24h daily cap.
+    pub fn batch_send(
+        env: Env,
+        owner: Address,
+        items: Vec<BatchTransferItem>,
+    ) -> Result<i128, Error> {
+        owner.require_auth();
+        require_not_paused(&env)?;
+
+        if items.is_empty() || items.len() > MAX_BATCH_RECIPIENTS {
+            return Err(Error::InvalidBatch);
+        }
+        if Self::is_frozen(env.clone(), owner.clone()) {
+            return Err(Error::AccountFrozen);
+        }
+
+        let token_id = read_token(&env)?;
+        let policy = Self::get_policy(env.clone(), owner.clone());
+
+        let mut total: i128 = 0;
+        for item in items.iter() {
+            if item.amount <= 0 {
+                return Err(Error::InvalidAmount);
+            }
+            if policy.max_single > 0 && item.amount > policy.max_single {
+                return Err(Error::ExceedsSingleLimit);
+            }
+            total = total.checked_add(item.amount).ok_or(Error::Overflow)?;
+        }
+
+        let now = env.ledger().timestamp();
+        let spend_key = DataKey::DailySpend(owner.clone());
+        let mut window: DailySpendWindow = env
+            .storage()
+            .persistent()
+            .get(&spend_key)
+            .unwrap_or(DailySpendWindow {
+                window_start: now,
+                spent: 0,
+            });
+        if now.saturating_sub(window.window_start) >= DAILY_WINDOW_SECS {
+            window.window_start = now;
+            window.spent = 0;
+        }
+        let next_spent = window.spent.checked_add(total).ok_or(Error::Overflow)?;
+        if policy.daily_limit > 0 && next_spent > policy.daily_limit {
+            return Err(Error::ExceedsDailyLimit);
+        }
+
+        // Effects before external interactions.
+        window.spent = next_spent;
+        set_persistent(&env, &spend_key, &window);
+        bump_instance(&env);
+
+        let token_client = token::Client::new(&env, &token_id);
+        for item in items.iter() {
+            token_client.transfer(&owner, &item.to, &item.amount);
+            SendExecuted {
+                owner: owner.clone(),
+                to: item.to,
+                amount: item.amount,
+            }
+            .publish(&env);
+        }
+
+        Ok(total)
+    }
+
+    /// Read-only dry-run simulator predicting whether `amount` would execute
+    /// immediately, trigger a timelocked hold, or be rejected by policy/freeze.
+    pub fn simulate_send(env: Env, owner: Address, amount: i128) -> Result<SendResult, Error> {
+        require_not_paused(&env)?;
+        if amount <= 0 {
+            return Err(Error::InvalidAmount);
+        }
+        if Self::is_frozen(env.clone(), owner.clone()) {
+            return Err(Error::AccountFrozen);
+        }
+        let policy = Self::get_policy(env.clone(), owner.clone());
+        if policy.max_single > 0 && amount > policy.max_single {
+            return Err(Error::ExceedsSingleLimit);
+        }
+        let now = env.ledger().timestamp();
+        let window = Self::get_daily_spend(env.clone(), owner);
+        let current_spent = if now.saturating_sub(window.window_start) >= DAILY_WINDOW_SECS {
+            0
+        } else {
+            window.spent
+        };
+        let next_spent = current_spent.checked_add(amount).ok_or(Error::Overflow)?;
+        if policy.daily_limit > 0 && next_spent > policy.daily_limit {
+            return Err(Error::ExceedsDailyLimit);
+        }
+        if policy.hold_threshold > 0 && amount >= policy.hold_threshold {
+            return Ok(SendResult::Held(0));
+        }
         Ok(SendResult::Executed)
     }
 

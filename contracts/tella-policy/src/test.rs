@@ -459,6 +459,58 @@ fn authorize_delegate_rejects_unbounded_allowlist() {
     );
 }
 
+#[test]
+fn batch_send_and_simulate_send_enforce_bounds_caps_and_auth() {
+    let (env, _, owner, r1, _, r2, token_id, contract_id) = setup_env();
+    let client = TellaPolicyContractClient::new(&env, &contract_id);
+    let token = TokenClient::new(&env, &token_id);
+
+    client.set_policy(&owner, &100_000_000, &150_000_000, &80_000_000, &86_400, &None);
+
+    // Dry-run simulator predictions
+    assert_eq!(client.simulate_send(&owner, &50_000_000), SendResult::Executed);
+    assert_eq!(client.simulate_send(&owner, &80_000_000), SendResult::Held(0));
+    assert_eq!(
+        client.try_simulate_send(&owner, &101_000_000),
+        Err(Ok(Error::ExceedsSingleLimit))
+    );
+
+    // Rejects empty batch and >10 recipients
+    let empty: Vec<BatchTransferItem> = Vec::new(&env);
+    assert_eq!(client.try_batch_send(&owner, &empty), Err(Ok(Error::InvalidBatch)));
+
+    let mut eleven = Vec::new(&env);
+    for _ in 0..11 {
+        eleven.push_back(BatchTransferItem {
+            to: Address::generate(&env),
+            amount: 1_000_000,
+        });
+    }
+    assert_eq!(client.try_batch_send(&owner, &eleven), Err(Ok(Error::InvalidBatch)));
+
+    // Valid batch of 2 recipients (60 + 40 = 100 <= 150 daily cap)
+    let items = soroban_sdk::vec![
+        &env,
+        BatchTransferItem { to: r1.clone(), amount: 60_000_000 },
+        BatchTransferItem { to: r2.clone(), amount: 40_000_000 },
+    ];
+    let total = client.batch_send(&owner, &items);
+    assert_eq!(total, 100_000_000);
+    assert_eq!(token.balance(&r1), 60_000_000);
+    assert_eq!(token.balance(&r2), 40_000_000);
+    assert_eq!(client.get_daily_spend(&owner).spent, 100_000_000);
+
+    // Another 60M exceeds 150M daily cap atomically
+    let over = soroban_sdk::vec![
+        &env,
+        BatchTransferItem { to: r1.clone(), amount: 60_000_000 },
+    ];
+    assert_eq!(
+        client.try_batch_send(&owner, &over),
+        Err(Ok(Error::ExceedsDailyLimit))
+    );
+}
+
 mod prop_invariants {
     use super::*;
     use proptest::prelude::*;
