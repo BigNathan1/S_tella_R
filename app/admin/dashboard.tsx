@@ -79,6 +79,39 @@ export function Dashboard({
           )}
         </p>
 
+        <div
+          className={`rounded-2xl border px-4 py-3 text-sm ${
+            data.workerHeartbeat.stale
+              ? "border-red-300 bg-red-50 text-red-900"
+              : "border-ink-200/70 bg-surface-0 text-ink-700"
+          }`}
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <span className="font-semibold">Fly.io Stream Worker: </span>
+              <span className="font-mono text-xs">
+                cursor={data.workerHeartbeat.lastPagingToken ?? "none"}
+              </span>
+              {data.workerHeartbeat.ageSeconds !== null && (
+                <span className="ml-2 text-xs text-ink-500">
+                  ({data.workerHeartbeat.ageSeconds}s ago)
+                </span>
+              )}
+            </div>
+            <span
+              className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+                data.workerHeartbeat.stale
+                  ? "border-red-400 bg-red-100 text-red-900"
+                  : data.workerHeartbeat.status === "Healthy"
+                    ? "border-emerald-300 bg-emerald-50 text-emerald-900"
+                    : "border-ink-200 bg-surface-50 text-ink-600"
+              }`}
+            >
+              {data.workerHeartbeat.status}
+            </span>
+          </div>
+        </div>
+
         <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Stat label="Users" value={headline.users} sub={`+${headline.newThisWeek} this week`} />
           <Stat label="Wallets active" value={headline.withWallet} sub={pct(headline.withWallet, headline.users)} />
