@@ -149,3 +149,100 @@ jobs:
             exit 1
           fi
           echo "Zero leaked secrets detected in tracked files."
+
+  deps:
+    name: Dependency Lockfile & License Compliance
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Verify Cargo.lock is up-to-date
+        run: cargo metadata --locked --format-version 1 > /dev/null
+
+      - name: Enforce Rust crate license compliance (no copyleft-only crates)
+        run: |
+          cargo metadata --locked --format-version 1 | python3 -c '
+          import json, re, sys
+
+          COPYLEFT = re.compile(r"\b(A?L?GPL|SSPL|EUPL|OSL|CPAL)\b", re.IGNORECASE)
+
+          def has_copyleft_only(expr: str) -> bool:
+              # Split top-level AND clauses; every AND clause must offer at least
+              # one non-copyleft OR (or legacy "/") alternative.
+              and_parts = re.split(r"\s+AND\s+", expr)
+              for part in and_parts:
+                  cleaned = part.strip().strip("()")
+                  or_alts = re.split(r"\s+OR\s+|\s*/\s*", cleaned)
+                  if all(COPYLEFT.search(alt) for alt in or_alts):
+                      return True
+              return False
+
+          data = json.load(sys.stdin)
+          violations = []
+          for pkg in data["packages"]:
+              name = pkg["name"]
+              version = pkg["version"]
+              lic = pkg.get("license")
+              if not lic:
+                  if not pkg.get("license_file"):
+                      violations.append(f"{name} {version}: missing license")
+                  continue
+              if has_copyleft_only(lic):
+                  violations.append(f"{name} {version}: {lic}")
+
+          if violations:
+              for v in violations:
+                  print(f"::error::Disallowed Rust crate license: {v}")
+              sys.exit(1)
+          pkg_count = len(data["packages"])
+          print(f"Verified {pkg_count} Cargo packages: zero copyleft-only crates.")
+          '
+
+      - name: Verify pnpm-lock.yaml is up-to-date
+        run: pnpm install --frozen-lockfile
+
+      - name: Enforce Node.js package license compliance (no strong-copyleft packages)
+        run: |
+          pnpm licenses list --json | python3 -c '
+          import json, re, sys
+
+          STRONG_COPYLEFT = re.compile(r"\b(A?GPL|SSPL)\b", re.IGNORECASE)
+
+          def has_strong_copyleft_only(expr: str) -> bool:
+              and_parts = re.split(r"\s+AND\s+", expr)
+              for part in and_parts:
+                  cleaned = part.strip().strip("()")
+                  or_alts = re.split(r"\s+OR\s+|\s*/\s*", cleaned)
+                  if all(STRONG_COPYLEFT.search(alt) for alt in or_alts):
+                      return True
+              return False
+
+          data = json.load(sys.stdin)
+          violations = []
+          for lic, pkgs in data.items():
+              if has_strong_copyleft_only(lic):
+                  for pkg in pkgs:
+                      name = pkg.get("name")
+                      versions = pkg.get("versions")
+                      violations.append(f"{name}@{versions}: {lic}")
+
+          if violations:
+              for v in violations:
+                  print(f"::error::Disallowed Node.js package license: {v}")
+              sys.exit(1)
+          print(f"Verified {len(data)} pnpm license categories: zero strong-copyleft packages.")
+          '
