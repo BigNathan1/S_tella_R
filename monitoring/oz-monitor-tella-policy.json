@@ -1,0 +1,29 @@
+{
+  "name": "tella-policy-mainnet-security-monitor",
+  "paused": false,
+  "networks": ["stellar_mainnet"],
+  "addresses": [
+    {
+      "address": "CBZAPWINBEP3OD5OJGF53R5FHTHDPRMU5ANA3YEKLIQBIPB42DEGMFX5",
+      "contract_spec": "tella-policy"
+    }
+  ],
+  "match_conditions": {
+    "events": [
+      { "signature": "ContractPausedEvent" },
+      { "signature": "ContractUpgradedEvent" },
+      { "signature": "AccountFrozenEvent" }
+    ]
+  },
+  "triggers": [
+    {
+      "type": "webhook",
+      "url": "https://s-tella-r.vercel.app/api/internal/oz-monitor",
+      "method": "POST",
+      "headers": {
+        "Authorization": "Bearer ${OZ_MONITOR_WEBHOOK_SECRET}",
+        "Content-Type": "application/json"
+      }
+    }
+  ]
+}
