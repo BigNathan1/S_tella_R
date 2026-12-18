@@ -49,6 +49,7 @@ import { classifyRecipient, type ParsedSendIntent } from "@/lib/agent/parse-send
 import { mapDecodedSend } from "@/lib/agent/map-decoded-send";
 import { decode, decodeFollowUp, SendamUnavailableError } from "@/lib/sendam-ai/client";
 import { fastPathDecode, stripCommandPrefix } from "@/lib/agent/fast-path";
+import { formatUserLimitsSummary } from "@/lib/sends/limits";
 import { checkConfidence, sanitizeModelReply } from "@/lib/agent/confidence";
 import { nextQuestionFor } from "@/lib/sendam-ai/flows";
 import { REPLIES, pickReply } from "@/lib/agent/replies";
@@ -711,6 +712,12 @@ async function handleOnboardedUser({
       ].join("\n"),
       sideEffect: { kind: "provision_wallet", userId: user.id },
     };
+  }
+
+  // `/limits` command: show single-send ceiling, hold threshold, and remaining 24h allowance.
+  if (stripCommandPrefix(trimmed).toLowerCase() === "limits") {
+    const summary = await formatUserLimitsSummary(user.id, name);
+    return { reply: summary };
   }
 
   // Tier 0. Taps on our own buttons and the handful of unambiguous typed
