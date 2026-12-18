@@ -3,7 +3,13 @@ import {
   verifyTelegramSecret,
   sendTelegramMessage,
   answerTelegramCallback,
+  answerTelegramInlineQuery,
 } from "@/lib/telegram/client";
+import {
+  buildPayDeepLink,
+  parseInlinePaymentQuery,
+  parsePayStartPayload,
+} from "@/lib/telegram/inline-pay";
 import { handleInbound } from "@/lib/messaging/inbound";
 import { titleForCallbackData } from "@/lib/agent/menus";
 import { upsertChannel, ChannelOwnedByAnotherUserError } from "@/lib/messaging/channels";
@@ -44,6 +50,12 @@ interface TelegramUpdate {
     message?: { message_id: number; chat: { id: number; type: string } };
     from?: { id: number; username?: string };
   };
+  /** Inline payment request (`@TellaStellarBot request 10`). */
+  inline_query?: {
+    id: string;
+    query: string;
+    from: { id: number; username?: string; first_name?: string };
+  };
 }
 
 export async function POST(request: Request) {
@@ -61,6 +73,37 @@ export async function POST(request: Request) {
     update = (await request.json()) as TelegramUpdate;
   } catch {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
+  }
+
+  if (update.inline_query) {
+    const iq = update.inline_query;
+    const parsed = parseInlinePaymentQuery(iq.query);
+    const handle = iq.from.username;
+    after(async () => {
+      if (!parsed || !handle) {
+        await answerTelegramInlineQuery(iq.id, []);
+        return;
+      }
+      const deepLink = buildPayDeepLink(handle, parsed.amountUsdc);
+      await answerTelegramInlineQuery(iq.id, [
+        {
+          type: "article",
+          id: `pay_${handle}_${parsed.amountUsdc}`,
+          title: `Request ${parsed.amountUsdc} USDC`,
+          description: `Share a Tella payment request link to @${handle}`,
+          input_message_content: {
+            message_text: `<b>Payment request:</b> ${parsed.amountUsdc} USDC to @${handle} via Tella Stellar.`,
+            parse_mode: "HTML",
+          },
+          reply_markup: {
+            inline_keyboard: [
+              [{ text: `Pay ${parsed.amountUsdc} USDC`, url: deepLink }],
+            ],
+          },
+        },
+      ]);
+    });
+    return NextResponse.json({ ok: true });
   }
 
   const inbound = extractInbound(update);
@@ -100,6 +143,17 @@ export async function POST(request: Request) {
     if (inbound.callbackId) await answerTelegramCallback(inbound.callbackId);
 
     if (inbound.startToken) {
+      const payReq = parsePayStartPayload(inbound.startToken);
+      if (payReq) {
+        await handleInbound({
+          provider: "telegram",
+          externalId: inbound.chatId,
+          text: `send ${payReq.amountUsdc} usdc to @${payReq.handle}`,
+          messageId: inbound.messageId,
+          profileName: inbound.username,
+        });
+        return;
+      }
       await linkAccount({
         chatId: inbound.chatId,
         token: inbound.startToken,
