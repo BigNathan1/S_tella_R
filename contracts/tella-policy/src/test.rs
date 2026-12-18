@@ -459,6 +459,32 @@ fn authorize_delegate_rejects_unbounded_allowlist() {
     );
 }
 
+#[test]
+#[ignore = "Requires a live Testnet ledger snapshot generated via `stellar snapshot create`"]
+fn fork_rehearsal_from_testnet_ledger_snapshot() {
+    let snapshot_path = std::env::var("TELLA_FORK_SNAPSHOT_PATH")
+        .unwrap_or_else(|_| "test_snapshots/testnet_fork.json".into());
+    let env = Env::from_ledger_snapshot_file(&snapshot_path);
+    env.mock_all_auths();
+
+    let admin = Address::generate(&env);
+    let owner = Address::generate(&env);
+    let recipient = Address::generate(&env);
+    let token_admin = Address::generate(&env);
+    let sac = env.register_stellar_asset_contract_v2(token_admin);
+    let token_id = sac.address();
+    StellarAssetClient::new(&env, &token_id).mint(&owner, &1_000_000_000i128);
+
+    let contract_id = env.register(TellaPolicyContract, (&admin, &token_id));
+    let client = TellaPolicyContractClient::new(&env, &contract_id);
+    client.set_policy(&owner, &500_000_000, &1_000_000_000, &0, &86_400, &None);
+
+    assert_eq!(
+        client.send_or_hold(&owner, &recipient, &100_000_000),
+        SendResult::Executed
+    );
+}
+
 mod prop_invariants {
     use super::*;
     use proptest::prelude::*;
