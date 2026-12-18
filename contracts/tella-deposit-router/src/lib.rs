@@ -583,4 +583,84 @@ mod test {
 
         assert_eq!(client.get_virtual_balance(&77), amount);
     }
+
+    mod prop_invariants {
+        use super::*;
+        use proptest::prelude::*;
+
+        proptest! {
+            #![proptest_config(ProptestConfig::with_cases(32))]
+
+            #[test]
+            fn prop_conservation_of_usdc_across_deposits_routes_and_claims(
+                muxed_id in 1u64..=10_000u64,
+                first in 1i128..=200_000_000i128,
+                second in 1i128..=200_000_000i128,
+                register_before_first in any::<bool>(),
+            ) {
+                let (_env, client, admin, token_id, sender, recipient) = setup();
+                let token = TokenClient::new(&_env, &token_id);
+                let target = MuxedAddress::new(client.address.clone(), muxed_id);
+
+                let initial_total =
+                    token.balance(&sender) + token.balance(&client.address) + token.balance(&recipient);
+
+                if register_before_first {
+                    client.register_route(&muxed_id, &recipient);
+                }
+
+                client.deposit(&sender, &target, &first);
+                let mid_total =
+                    token.balance(&sender) + token.balance(&client.address) + token.balance(&recipient);
+                prop_assert_eq!(mid_total, initial_total);
+
+                // Clear route so the second deposit always credits virtual balance
+                client.clear_route(&muxed_id);
+                client.deposit(&sender, &target, &second);
+
+                let expected_virtual = if register_before_first { second } else { first + second };
+                prop_assert_eq!(client.get_virtual_balance(&muxed_id), expected_virtual);
+
+                let claimed = client.claim(&admin, &muxed_id, &recipient);
+                prop_assert_eq!(claimed, expected_virtual);
+
+                let final_total =
+                    token.balance(&sender) + token.balance(&client.address) + token.balance(&recipient);
+                prop_assert_eq!(final_total, initial_total);
+                prop_assert_eq!(token.balance(&client.address), 0);
+                prop_assert_eq!(token.balance(&recipient), first + second);
+            }
+
+            #[test]
+            fn prop_virtual_balance_monotonic_and_resets_to_zero_on_claim(
+                muxed_id in 1u64..=10_000u64,
+                d1 in 1i128..=100_000_000i128,
+                d2 in 1i128..=100_000_000i128,
+                d3 in 1i128..=100_000_000i128,
+            ) {
+                let (_env, client, admin, _token_id, sender, recipient) = setup();
+                let target = MuxedAddress::new(client.address.clone(), muxed_id);
+
+                prop_assert_eq!(client.get_virtual_balance(&muxed_id), 0);
+
+                client.deposit(&sender, &target, &d1);
+                let b1 = client.get_virtual_balance(&muxed_id);
+                prop_assert_eq!(b1, d1);
+
+                client.deposit(&sender, &target, &d2);
+                let b2 = client.get_virtual_balance(&muxed_id);
+                prop_assert!(b2 > b1);
+                prop_assert_eq!(b2, d1 + d2);
+
+                client.deposit(&sender, &target, &d3);
+                let b3 = client.get_virtual_balance(&muxed_id);
+                prop_assert!(b3 > b2);
+                prop_assert_eq!(b3, d1 + d2 + d3);
+
+                let claimed = client.claim(&admin, &muxed_id, &recipient);
+                prop_assert_eq!(claimed, d1 + d2 + d3);
+                prop_assert_eq!(client.get_virtual_balance(&muxed_id), 0);
+            }
+        }
+    }
 }
