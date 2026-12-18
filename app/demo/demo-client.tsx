@@ -479,7 +479,165 @@ pnpm tella send --to ${handle.trim() || "@judge_demo"} --usdc 5 --dry-run`}
           </div>
         </section>
       </div>
+
+      <PolicySimulatorCard
+        suggestedAddress={result?.demoAccount?.publicKey ?? ""}
+      />
     </div>
+  );
+}
+
+interface PolicySimResponse {
+  ok: boolean;
+  error?: string;
+  address: string;
+  amountUsdc: number;
+  contractId: string;
+  isFrozen: boolean;
+  policy: {
+    maxSingleUsdc: number;
+    dailyLimitUsdc: number;
+    holdThresholdUsdc: number;
+    holdDurationSecs: number;
+    guardian: string | null;
+  };
+  outcome:
+    | "BLOCKED_FROZEN"
+    | "BLOCKED_SINGLE_LIMIT"
+    | "BLOCKED_DAILY_LIMIT"
+    | "HELD_24H"
+    | "EXECUTE_IMMEDIATELY";
+}
+
+function PolicySimulatorCard({ suggestedAddress }: { suggestedAddress: string }) {
+  const [address, setAddress] = useState(suggestedAddress);
+  const [amountUsdc, setAmountUsdc] = useState("25");
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [sim, setSim] = useState<PolicySimResponse | null>(null);
+
+  async function handleSimulate(e: React.FormEvent) {
+    e.preventDefault();
+    setLoading(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/demo/testnet-sandbox", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "simulate_policy",
+          address,
+          amountUsdc: Number(amountUsdc),
+        }),
+      });
+      const data = (await res.json()) as PolicySimResponse;
+      if (!res.ok || !data.ok) {
+        setError(data.error || "Simulation failed.");
+        return;
+      }
+      setSim(data);
+    } catch {
+      setError("Network error while simulating policy.");
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  const badgeStyles: Record<PolicySimResponse["outcome"], string> = {
+    EXECUTE_IMMEDIATELY: "bg-emerald-100 text-emerald-900 border-emerald-300",
+    HELD_24H: "bg-amber-100 text-amber-900 border-amber-300",
+    BLOCKED_FROZEN: "bg-red-100 text-red-900 border-red-300",
+    BLOCKED_SINGLE_LIMIT: "bg-red-100 text-red-900 border-red-300",
+    BLOCKED_DAILY_LIMIT: "bg-red-100 text-red-900 border-red-300",
+  };
+
+  return (
+    <section className="mt-6 rounded-3xl border border-ink-900/10 bg-white/90 p-6 shadow-xs">
+      <h2 className="text-base font-semibold text-ink-900">
+        Live On-Chain tella-policy Simulator (Testnet)
+      </h2>
+      <p className="mt-0.5 text-xs text-ink-600">
+        Run a read-only Soroban <code>simulateTransaction</code> against Testnet{" "}
+        <code>tella-policy</code> to inspect any <code>G...</code> account&apos;s{" "}
+        <code>SpendPolicy</code> caps, freeze state, and predicted send outcome.
+      </p>
+
+      <form onSubmit={handleSimulate} className="mt-4 grid gap-3 sm:grid-cols-3">
+        <input
+          type="text"
+          value={address}
+          onChange={(e) => setAddress(e.target.value)}
+          placeholder="G... Stellar address"
+          spellCheck={false}
+          required
+          className="sm:col-span-2 rounded-xl border border-ink-900/15 bg-surface-50 px-3.5 py-2.5 font-mono text-xs text-ink-900"
+        />
+        <div className="flex gap-2">
+          <input
+            type="number"
+            step="0.01"
+            min="0.01"
+            value={amountUsdc}
+            onChange={(e) => setAmountUsdc(e.target.value)}
+            placeholder="USDC"
+            required
+            className="w-full rounded-xl border border-ink-900/15 bg-surface-50 px-3 py-2.5 text-xs text-ink-900"
+          />
+          <button
+            type="submit"
+            disabled={loading}
+            className="shrink-0 rounded-xl bg-ink-900 px-4 py-2.5 text-xs font-semibold text-white hover:bg-ink-800 disabled:opacity-50"
+          >
+            {loading ? "Simulating..." : "Simulate"}
+          </button>
+        </div>
+      </form>
+
+      {error && <p className="mt-2 text-xs font-medium text-red-600">{error}</p>}
+
+      {sim && (
+        <div className="mt-4 space-y-3 rounded-2xl border border-ink-900/10 bg-surface-50 p-4 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-semibold text-ink-700">Predicted Outcome</span>
+            <span
+              className={`rounded-full border px-2.5 py-0.5 font-semibold ${badgeStyles[sim.outcome]}`}
+            >
+              {sim.outcome}
+            </span>
+          </div>
+          <div className="grid gap-2 sm:grid-cols-4">
+            <div>
+              <span className="text-ink-500">is_frozen:</span>{" "}
+              <strong>{sim.isFrozen ? "true" : "false"}</strong>
+            </div>
+            <div>
+              <span className="text-ink-500">max_single:</span>{" "}
+              <strong>
+                {sim.policy.maxSingleUsdc > 0
+                  ? `${sim.policy.maxSingleUsdc} USDC`
+                  : "Unlimited"}
+              </strong>
+            </div>
+            <div>
+              <span className="text-ink-500">daily_limit:</span>{" "}
+              <strong>
+                {sim.policy.dailyLimitUsdc > 0
+                  ? `${sim.policy.dailyLimitUsdc} USDC`
+                  : "Unlimited"}
+              </strong>
+            </div>
+            <div>
+              <span className="text-ink-500">hold_threshold:</span>{" "}
+              <strong>
+                {sim.policy.holdThresholdUsdc > 0
+                  ? `${sim.policy.holdThresholdUsdc} USDC`
+                  : "Disabled"}
+              </strong>
+            </div>
+          </div>
+        </div>
+      )}
+    </section>
   );
 }
 
