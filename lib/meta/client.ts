@@ -107,6 +107,71 @@ export async function sendWhatsAppImage({
 /** Meta's caps on the text a tappable option may carry. */
 const BUTTON_TITLE_MAX = 20;
 const LIST_TITLE_MAX = 24;
+const LIST_ROWS_MAX = 10;
+
+export function selectMetaInteractiveWidget(
+  choices: Choice[],
+): "button" | "list" | "text" {
+  if (choices.length === 0) return "text";
+  if (
+    choices.length <= 3 &&
+    choices.every((c) => c.title.length > 0 && c.title.length <= BUTTON_TITLE_MAX)
+  ) {
+    return "button";
+  }
+  if (
+    choices.length <= LIST_ROWS_MAX &&
+    choices.every((c) => c.title.length > 0 && c.title.length <= LIST_TITLE_MAX)
+  ) {
+    return "list";
+  }
+  return "text";
+}
+
+export function buildMetaInteractiveListPayload(
+  body: string,
+  choices: Choice[],
+  buttonLabel = "Choose",
+): Record<string, unknown> | null {
+  if (choices.length === 0 || choices.length > LIST_ROWS_MAX) return null;
+  if (choices.some((c) => c.title.length === 0 || c.title.length > LIST_TITLE_MAX)) {
+    return null;
+  }
+  return {
+    type: "interactive",
+    interactive: {
+      type: "list",
+      body: { text: body },
+      action: {
+        button: buttonLabel.slice(0, BUTTON_TITLE_MAX),
+        sections: [
+          {
+            title: "Options",
+            rows: choices.map((c) => ({
+              id: c.id,
+              title: c.title,
+              ...(c.description ? { description: c.description.slice(0, 72) } : {}),
+            })),
+          },
+        ],
+      },
+    },
+  };
+}
+
+export async function sendInteractiveList({
+  to,
+  body,
+  choices,
+  buttonLabel = "Choose",
+}: SendWhatsAppMessageArgs & {
+  choices: Choice[];
+  buttonLabel?: string;
+}): Promise<string | null> {
+  const payload = buildMetaInteractiveListPayload(body, choices, buttonLabel);
+  if (!payload) return null;
+  return postToGraph(normalizeRecipient(to), payload, "interactive_list");
+}
 
 export async function sendWhatsAppButtons({
   to,

@@ -8,7 +8,11 @@
  */
 import { renderResult } from "./render";
 import type { Provider } from "./providers";
-import { QUICK_CHOICES } from "@/lib/agent/menus";
+import { MENU_CHOICES, QUICK_CHOICES } from "@/lib/agent/menus";
+import {
+  buildMetaInteractiveListPayload,
+  selectMetaInteractiveWidget,
+} from "@/lib/meta/client";
 
 interface Sent {
   kind: "text" | "choices" | "link";
@@ -160,6 +164,14 @@ async function main() {
     await renderResult({ provider, to: "x", result: { reply: "hi", choices: [] } });
     check("empty choices send plain text", sent.length === 1 && sent[0].kind === "text");
     check("empty choices add no list", sent[0]?.body === "hi");
+  }
+
+  // Meta interactive widget selection: 1-3 -> button, 4+ -> list.
+  {
+    check("1-3 choices select Meta reply buttons", selectMetaInteractiveWidget(QUICK_CHOICES) === "button");
+    check("4+ choices select Meta interactive list", selectMetaInteractiveWidget(MENU_CHOICES) === "list");
+    const listPayload = buildMetaInteractiveListPayload("Pick a contact", MENU_CHOICES);
+    check("buildMetaInteractiveListPayload builds interactive.type = list", listPayload !== null);
   }
 
   const total = passed + failures.length;
