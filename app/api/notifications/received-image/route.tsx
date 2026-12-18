@@ -1,4 +1,5 @@
 import { ImageResponse } from "next/og";
+import { verifyReceiptSignature } from "@/lib/messaging/receipt-signature";
 
 /**
  * GET /api/notifications/received-image
@@ -40,6 +41,17 @@ export async function GET(request: Request) {
     return new Response(`Each parameter must be ${MAX_FIELD} characters or fewer`, {
       status: 400,
     });
+  }
+
+  const providedSig = searchParams.get("sig");
+  if (process.env.RECEIPT_SIGNING_SECRET?.trim() || providedSig) {
+    const valid = verifyReceiptSignature(
+      { amount, token, sender, balances: rawBalances },
+      providedSig,
+    );
+    if (!valid) {
+      return new Response("Invalid receipt signature", { status: 403 });
+    }
   }
 
   const balanceLines = rawBalances

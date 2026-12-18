@@ -97,6 +97,23 @@ export async function sendWhatsAppImage({
 }
 
 /**
+ * Sends a branded receipt image via Meta Cloud API, falling back cleanly to
+ * a plain text receipt if image delivery fails.
+ */
+export async function sendWhatsAppImageWithFallback({
+  to,
+  imageUrl,
+  caption,
+}: SendWhatsAppImageArgs & { caption: string }): Promise<string> {
+  try {
+    return await sendWhatsAppImage({ to, imageUrl, caption });
+  } catch (err) {
+    console.warn("[meta] image delivery failed, falling back to text", { err });
+    return sendWhatsAppMessage({ to, body: caption });
+  }
+}
+
+/**
  * Quick-reply buttons: Meta's widget for a small option set.
  *
  * Capped at three by the Cloud API, which is why lib/messaging/render.ts
