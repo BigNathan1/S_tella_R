@@ -17,7 +17,10 @@ import { Horizon } from "@stellar/stellar-sdk";
 import { horizonUrl, usdcAsset } from "@/lib/wallet/network";
 import { getPolicyContractId } from "@/lib/wallet/policy-contract";
 import { pollContractEvents } from "@/lib/wallet/rpc";
-import type { IncomingPayment } from "@/lib/wallet/stellar-stream";
+import {
+  decodeMuxedDepositEvent,
+  type IncomingPayment,
+} from "@/lib/wallet/stellar-stream";
 
 const APP_BASE_URL = requireEnv("APP_BASE_URL");
 const WORKER_SECRET = requireEnv("STELLAR_STREAM_WORKER_SECRET");
@@ -124,6 +127,43 @@ async function runRpcEventPoller(contractId: string): Promise<void> {
   }
 }
 
+async function runDepositRouterPoller(routerContractId: string): Promise<void> {
+  const configuredUsdc = usdcAsset();
+  let cursor: string | undefined;
+  let nextLedger: number | undefined;
+
+  console.log("[stellar-stream-worker] starting TellaDepositRouter getEvents poller", {
+    routerContractId,
+    pollMs: RPC_POLL_INTERVAL_MS,
+  });
+
+  for (;;) {
+    try {
+      const batch = await pollContractEvents({
+        contractId: routerContractId,
+        cursor,
+        startLedger: nextLedger,
+      });
+
+      for (const ev of batch.events) {
+        const payment = decodeMuxedDepositEvent(ev, configuredUsdc);
+        if (!payment) continue;
+        await forwardPayment(payment);
+      }
+
+      if (batch.nextCursor) {
+        cursor = batch.nextCursor;
+      } else {
+        nextLedger = batch.latestLedger + 1;
+      }
+    } catch (err) {
+      console.error("[stellar-stream-worker] router RPC poll error", err);
+    }
+
+    await new Promise((resolve) => setTimeout(resolve, RPC_POLL_INTERVAL_MS));
+  }
+}
+
 async function runHorizonStream(): Promise<void> {
   const server = new Horizon.Server(horizonUrl());
   const configuredUsdc = usdcAsset();
@@ -175,22 +215,29 @@ async function runHorizonStream(): Promise<void> {
 async function main() {
   const eventSource = process.env.STELLAR_EVENT_SOURCE?.trim().toLowerCase();
   const contractId = getPolicyContractId();
+  const routerContractId = process.env.STELLAR_DEPOSIT_ROUTER_CONTRACT_ID?.trim() || null;
 
   if (eventSource === "horizon") {
     await runHorizonStream();
     return;
   }
 
-  if (contractId && (eventSource === "both" || eventSource === "rpc" || process.env.STELLAR_USE_POLICY_CONTRACT === "true")) {
-    // Run BOTH the Stellar RPC getEvents poller (tella-policy contract sends &
-    // hold releases) AND the Horizon USDC-filtered stream (external USDC
-    // deposits from exchanges/wallets) in parallel. /api/internal/stellar-payment
-    // deduplicates by operationId so recipients always get one instant alert.
-    await Promise.all([runRpcEventPoller(contractId), runHorizonStream()]);
-    return;
+  const tasks: Promise<void>[] = [runHorizonStream()];
+
+  if (
+    contractId &&
+    (eventSource === "both" ||
+      eventSource === "rpc" ||
+      process.env.STELLAR_USE_POLICY_CONTRACT === "true")
+  ) {
+    tasks.push(runRpcEventPoller(contractId));
   }
 
-  await runHorizonStream();
+  if (routerContractId) {
+    tasks.push(runDepositRouterPoller(routerContractId));
+  }
+
+  await Promise.all(tasks);
 }
 
 main().catch((err) => {
