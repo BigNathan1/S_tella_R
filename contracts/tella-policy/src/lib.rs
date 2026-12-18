@@ -901,6 +901,21 @@ impl TellaPolicyContract {
                 spent: 0,
             })
     }
+
+    /// Returns the total number of timelocked holds issued by this contract.
+    pub fn get_hold_count(env: Env) -> u64 {
+        let next_id: u64 = env
+            .storage()
+            .instance()
+            .get(&DataKey::NextHoldId)
+            .unwrap_or(1u64);
+        next_id.saturating_sub(1)
+    }
+
+    /// Returns the contract protocol version (Protocol 30 v1 = 30).
+    pub fn get_version(_env: Env) -> u32 {
+        30
+    }
 }
 
 mod test;

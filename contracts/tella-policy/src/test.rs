@@ -459,6 +459,28 @@ fn authorize_delegate_rejects_unbounded_allowlist() {
     );
 }
 
+#[test]
+fn get_hold_count_and_get_version_report_accurately() {
+    let (env, _, owner, recipient, _, _, _, contract_id) = setup_env();
+    let client = TellaPolicyContractClient::new(&env, &contract_id);
+
+    assert_eq!(client.get_version(), 30);
+    assert_eq!(client.get_hold_count(), 0);
+
+    client.set_policy(&owner, &0, &0, &100_000_000, &86_400, &None);
+    assert_eq!(
+        client.send_or_hold(&owner, &recipient, &100_000_000),
+        SendResult::Held(1)
+    );
+    assert_eq!(client.get_hold_count(), 1);
+
+    assert_eq!(
+        client.send_or_hold(&owner, &recipient, &150_000_000),
+        SendResult::Held(2)
+    );
+    assert_eq!(client.get_hold_count(), 2);
+}
+
 mod prop_invariants {
     use super::*;
     use proptest::prelude::*;
