@@ -41,6 +41,7 @@ export const MENU_CHOICES: Choice[] = [
     description: "Send to a number, address, or saved name",
   },
   { id: "history", title: "History", description: "See your recent transactions" },
+  { id: "holds", title: "Active holds", description: "View or cancel 24h timelocked holds" },
   { id: "how", title: "How it works", description: "Learn how tella works" },
   { id: "safe", title: "Is it safe?", description: "How your money is protected" },
 ];

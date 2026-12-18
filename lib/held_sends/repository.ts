@@ -81,7 +81,26 @@ export async function listHoldingForUser(userId: string): Promise<HeldSend[]> {
     .order("release_at", { ascending: true });
 
   if (error) throw new Error(`listHoldingForUser failed: ${error.message}`);
-  return (data as HeldSend[]) ?? [];
+  return (data ?? []) as HeldSend[];
+}
+
+/**
+ * Formats the remaining time until a 24h timelocked hold unlocks.
+ */
+export function formatHoldCountdown(
+  releaseAtIso: string,
+  nowMs: number = Date.now(),
+): string {
+  const remainingMs = new Date(releaseAtIso).getTime() - nowMs;
+  if (!Number.isFinite(remainingMs) || remainingMs <= 0) {
+    return "releasing soon";
+  }
+  const totalMins = Math.ceil(remainingMs / 60_000);
+  const hours = Math.floor(totalMins / 60);
+  const mins = totalMins % 60;
+  if (hours > 0 && mins > 0) return `${hours}h ${mins}m`;
+  if (hours > 0) return `${hours}h`;
+  return `${mins}m`;
 }
 
 export async function markHeldSendOutcome({

@@ -49,6 +49,7 @@ import { classifyRecipient, type ParsedSendIntent } from "@/lib/agent/parse-send
 import { mapDecodedSend } from "@/lib/agent/map-decoded-send";
 import { decode, decodeFollowUp, SendamUnavailableError } from "@/lib/sendam-ai/client";
 import { fastPathDecode, stripCommandPrefix } from "@/lib/agent/fast-path";
+import { formatHoldCountdown } from "@/lib/held_sends/repository";
 import { checkConfidence, sanitizeModelReply } from "@/lib/agent/confidence";
 import { nextQuestionFor } from "@/lib/sendam-ai/flows";
 import { REPLIES, pickReply } from "@/lib/agent/replies";
@@ -710,6 +711,58 @@ async function handleOnboardedUser({
         "I'll send your wallet address and 4-digit PIN link as soon as it's active.",
       ].join("\n"),
       sideEffect: { kind: "provision_wallet", userId: user.id },
+    };
+  }
+
+  // `/holds` command: list active 24h timelocked holds with 1-tap Cancel buttons.
+  const normalizedHolds = stripCommandPrefix(trimmed).toLowerCase();
+  if (normalizedHolds === "holds" || normalizedHolds === "active holds") {
+    const holds = await listHoldingForUser(user.id);
+    if (holds.length === 0) {
+      return {
+        reply: `You have no active 24h held transfers right now, ${name}.`,
+      };
+    }
+
+    const lines = [`*Active 24h Timelocked Holds (${holds.length})*`, ""];
+    const choices = holds.slice(0, 3).map((h, idx) => {
+      const recipientLabel =
+        h.payload.recipientName ||
+        h.payload.recipientWhatsappNumber ||
+        `${h.payload.recipientAddress.slice(0, 6)}…${h.payload.recipientAddress.slice(-4)}`;
+      const remaining = formatHoldCountdown(h.release_at);
+      lines.push(
+        `${idx + 1}. *${h.payload.amount} USDC* → ${recipientLabel} (unlocks in ${remaining})`,
+      );
+      return {
+        id: `cancel_hold:${h.id}`,
+        title: `Cancel hold ${h.id.slice(0, 8)}`,
+      };
+    });
+    lines.push("", "Tap a button below or reply `cancel hold <id>` to cancel and keep your funds.");
+
+    return {
+      reply: lines.join("\n"),
+      choices,
+    };
+  }
+
+  if (normalizedHolds.startsWith("cancel hold ")) {
+    const targetPrefix = normalizedHolds.slice("cancel hold ".length).trim();
+    const holds = await listHoldingForUser(user.id);
+    const match = holds.find(
+      (h) => h.id === targetPrefix || h.id.startsWith(targetPrefix),
+    );
+    if (!match) {
+      return {
+        reply: `I couldn't find an active hold matching \`${targetPrefix}\`, ${name}.`,
+      };
+    }
+    const cancelled = await cancelHeldSend({ id: match.id, cancelledBy: "user" });
+    return {
+      reply: cancelled
+        ? `Cancelled your held transfer of *${match.payload.amount} USDC*. Your funds remain safely in your wallet.`
+        : `That hold is already releasing or was already cancelled.`,
     };
   }
 
