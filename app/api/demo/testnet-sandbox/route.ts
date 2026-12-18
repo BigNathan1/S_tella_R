@@ -1,11 +1,63 @@
 import { NextResponse } from "next/server";
-import { Keypair, StrKey, rpc, xdr } from "@stellar/stellar-sdk";
+import {
+  Account,
+  Contract,
+  Keypair,
+  Networks,
+  StrKey,
+  TransactionBuilder,
+  nativeToScVal,
+  rpc,
+  scValToNative,
+  xdr,
+} from "@stellar/stellar-sdk";
 import testnetManifest from "@/.deployments/testnet.json";
 import { buildUserMuxedDeposit } from "@/lib/wallet/muxed-deposit";
 
 export const dynamic = "force-dynamic";
 
 const TESTNET_RPC_URL = "https://soroban-testnet.stellar.org";
+const DEMO_RATE_WINDOW_MS = 60_000;
+const DEMO_RATE_MAX_CALLS = 10;
+const ipHits = new Map<string, number[]>();
+
+function isIpRateLimited(request: Request): boolean {
+  const ip =
+    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
+    request.headers.get("x-real-ip")?.trim() ||
+    "unknown";
+  const now = Date.now();
+  const recent = (ipHits.get(ip) ?? []).filter((t) => now - t < DEMO_RATE_WINDOW_MS);
+  if (recent.length >= DEMO_RATE_MAX_CALLS) {
+    ipHits.set(ip, recent);
+    return true;
+  }
+  recent.push(now);
+  ipHits.set(ip, recent);
+  return false;
+}
+
+async function simulateRouterRead(
+  server: rpc.Server,
+  routerContractId: string,
+  method: string,
+  muxedId: string,
+): Promise<unknown> {
+  const dummy = new Account("GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF", "0");
+  const contract = new Contract(routerContractId);
+  const tx = new TransactionBuilder(dummy, {
+    fee: "100",
+    networkPassphrase: Networks.TESTNET,
+  })
+    .addOperation(contract.call(method, nativeToScVal(BigInt(muxedId), { type: "u64" })))
+    .setTimeout(30)
+    .build();
+  const sim = await server.simulateTransaction(tx);
+  if (rpc.Api.isSimulationSuccess(sim) && sim.result) {
+    return scValToNative(sim.result.retval);
+  }
+  return null;
+}
 
 interface TestnetManifestShape {
   contractId: string;
@@ -29,7 +81,15 @@ interface TestnetManifestShape {
  */
 export async function POST(request: Request) {
   try {
+    if (isIpRateLimited(request)) {
+      return NextResponse.json(
+        { ok: false, error: "Too many demo requests from this IP. Try again in a minute." },
+        { status: 429 },
+      );
+    }
+
     const body = (await request.json().catch(() => ({}))) as {
+      action?: string;
       handle?: string;
       walletAddress?: string;
       passkeyCredentialId?: string;
@@ -37,13 +97,39 @@ export async function POST(request: Request) {
     };
 
     const handle = (body.handle || "@judge_demo").trim().slice(0, 64);
-    const manifest = testnetManifest as TestnetManifestShape;
+    const manifest = testnetManifest as TestnetManifestShape & {
+      depositRouterDeployTxHash?: string;
+      depositRouterSmokeTxHash?: string;
+    };
     const routerContractId =
       manifest.depositRouterContractId || manifest.contractId;
 
     const muxed = buildUserMuxedDeposit(handle, routerContractId);
-
     const server = new rpc.Server(TESTNET_RPC_URL);
+
+    if (body.action === "muxed_walkthrough") {
+      const [latest, route, virtualBal] = await Promise.all([
+        server.getLatestLedger(),
+        simulateRouterRead(server, routerContractId, "get_route", muxed.muxedId).catch(() => null),
+        simulateRouterRead(server, routerContractId, "get_virtual_balance", muxed.muxedId).catch(() => 0),
+      ]);
+
+      return NextResponse.json({
+        ok: true,
+        latestLedger: latest.sequence,
+        handle: muxed.userIdentifier,
+        muxedId: muxed.muxedId,
+        muxedAddress: muxed.muxedAddress,
+        routerContractId,
+        route: typeof route === "string" ? route : null,
+        virtualBalanceStroops: String(virtualBal ?? 0),
+        explorerRouterUrl: `https://stellar.expert/explorer/testnet/contract/${routerContractId}`,
+        smokeTxHash: manifest.depositRouterSmokeTxHash ?? null,
+        explorerSmokeTxUrl: manifest.depositRouterSmokeTxHash
+          ? `https://stellar.expert/explorer/testnet/tx/${manifest.depositRouterSmokeTxHash}`
+          : null,
+      });
+    }
     const [health, version, contractEntry] = await Promise.all([
       server.getHealth(),
       server.getVersionInfo(),
