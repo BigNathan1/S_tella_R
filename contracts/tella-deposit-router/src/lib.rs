@@ -218,6 +218,29 @@ impl TellaDepositRouter {
         Ok(())
     }
 
+    /// Self-custodial route rotation: allows the current registered recipient
+    /// of `muxed_id` to rotate their route to `new_recipient` without admin intervention.
+    pub fn rotate_route(env: Env, muxed_id: u64, new_recipient: Address) -> Result<(), Error> {
+        require_not_paused(&env)?;
+
+        let current_route: Address = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Route(muxed_id))
+            .ok_or(Error::Unauthorized)?;
+        current_route.require_auth();
+
+        set_persistent(&env, &DataKey::Route(muxed_id), &new_recipient);
+        bump_instance(&env);
+
+        RouteRegistered {
+            muxed_id,
+            recipient: new_recipient,
+        }
+        .publish(&env);
+        Ok(())
+    }
+
     /// Removes an existing `muxed_id` route so subsequent deposits accumulate in virtual balance.
     pub fn clear_route(env: Env, muxed_id: u64) -> Result<(), Error> {
         let admin = read_admin(&env)?;
@@ -582,5 +605,70 @@ mod test {
             .deposit(&sender, &muxed_target, &amount);
 
         assert_eq!(client.get_virtual_balance(&77), amount);
+    }
+
+    #[test]
+    fn rotate_route_allows_owner_self_custody_and_blocks_unregistered() {
+        let (env, client, _admin, token_id, sender, original_owner) = setup();
+        let new_owner = Address::generate(&env);
+        let muxed_id = 555u64;
+
+        // Rotating an unregistered muxed_id must fail with Unauthorized.
+        assert_eq!(
+            client.try_rotate_route(&muxed_id, &new_owner),
+            Err(Ok(Error::Unauthorized))
+        );
+
+        // Admin registers initial route for original_owner.
+        client.register_route(&muxed_id, &original_owner);
+
+        // Original owner rotates route to new_owner with explicit owner auth.
+        client
+            .mock_auths(&[MockAuth {
+                address: &original_owner,
+                invoke: &MockAuthInvoke {
+                    contract: &client.address,
+                    fn_name: "rotate_route",
+                    args: (muxed_id, new_owner.clone()).into_val(&env),
+                    sub_invokes: &[],
+                },
+            }])
+            .rotate_route(&muxed_id, &new_owner);
+
+        assert_eq!(client.get_route(&muxed_id), Some(new_owner.clone()));
+
+        // Subsequent deposits route directly to new_owner.
+        env.mock_all_auths();
+        let target = MuxedAddress::new(client.address.clone(), muxed_id);
+        assert_eq!(
+            client.deposit(&sender, &target, &(15 * USDC)),
+            DepositOutcome::Routed(muxed_id)
+        );
+        let token = TokenClient::new(&env, &token_id);
+        assert_eq!(token.balance(&new_owner), 15 * USDC);
+        assert_eq!(token.balance(&original_owner), 0);
+    }
+
+    #[test]
+    #[should_panic]
+    fn rotate_route_rejects_hijack_by_non_owner() {
+        let (env, client, _admin, _token_id, _sender, original_owner) = setup();
+        let attacker = Address::generate(&env);
+        let muxed_id = 777u64;
+
+        client.register_route(&muxed_id, &original_owner);
+
+        // Attacker signs rotate_route instead of original_owner -> must panic on auth check.
+        client
+            .mock_auths(&[MockAuth {
+                address: &attacker,
+                invoke: &MockAuthInvoke {
+                    contract: &client.address,
+                    fn_name: "rotate_route",
+                    args: (muxed_id, attacker.clone()).into_val(&env),
+                    sub_invokes: &[],
+                },
+            }])
+            .rotate_route(&muxed_id, &attacker);
     }
 }
