@@ -15,7 +15,9 @@ export type SecurityTokenKind =
   | "pin_reset"
   | "link_telegram"
   | "link_google"
-  | "unfreeze";
+  | "unfreeze"
+  | "wallet_export"
+  | "wallet_import";
 
 const TTL_MINUTES = 10;
 
