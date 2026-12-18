@@ -106,3 +106,7 @@ configured this" must never mean "anyone can call it":
 - [`migrations/README.md`](migrations/README.md) — the schema history,
   including the full rationale behind the idempotency and dedup tables
   referenced above.
+
+## CAP-51 Non-Custodial Passkey Signing
+
+When `OZ_RELAYER_URL` and `OZ_RELAYER_API_KEY` are configured, `lib/wallet/smart-account.ts` enables CAP-51 `secp256r1` browser passkey signing of Soroban authorization preimages (`buildCap51AuthChallenge` + `derToCompactSecp256r1`) submitted via OpenZeppelin Relayer (`submitViaOzRelayer`), eliminating server-held private keys for smart-account wallets.
