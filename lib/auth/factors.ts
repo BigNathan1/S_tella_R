@@ -66,18 +66,28 @@ export async function canEnrollFromConfirmLink(user: tellaUser): Promise<boolean
  * Passkeys carry created_at. PINs carry pin_set_at as of migration 0019 —
  * before that they carried nothing, which is exactly how this gap existed.
  */
-export async function factorsPredating(
-  user: tellaUser,
+export function evaluateFactorsPredating(
+  user: Pick<tellaUser, "pin_hash" | "pin_set_at">,
+  earliestPasskeyAt: string | null,
   since: string,
-): Promise<{ pin: boolean; passkey: boolean; any: boolean }> {
+): { pin: boolean; passkey: boolean; any: boolean } {
   const cutoff = new Date(since).getTime();
 
   const pin = Boolean(
     user.pin_hash && user.pin_set_at && new Date(user.pin_set_at).getTime() < cutoff,
   );
 
-  const earliest = await earliestCredentialAt(user.id);
-  const passkey = Boolean(earliest && new Date(earliest).getTime() < cutoff);
+  const passkey = Boolean(
+    earliestPasskeyAt && new Date(earliestPasskeyAt).getTime() < cutoff,
+  );
 
   return { pin, passkey, any: pin || passkey };
+}
+
+export async function factorsPredating(
+  user: tellaUser,
+  since: string,
+): Promise<{ pin: boolean; passkey: boolean; any: boolean }> {
+  const earliest = await earliestCredentialAt(user.id);
+  return evaluateFactorsPredating(user, earliest, since);
 }
