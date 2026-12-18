@@ -14,6 +14,7 @@ import type { MessageProvider } from "@/lib/messaging/processed-messages";
 export type SecurityTokenKind =
   | "pin_reset"
   | "link_telegram"
+  | "link_whatsapp"
   | "link_google"
   | "unfreeze";
 
@@ -46,9 +47,10 @@ export async function createResetToken(
   userId: string,
   kind: SecurityTokenKind = "pin_reset",
   origin?: MessageProvider,
+  ttlMinutes: number = TTL_MINUTES,
 ): Promise<SecurityToken> {
   const supabase = getSupabaseAdmin();
-  const expiresAt = new Date(Date.now() + TTL_MINUTES * 60 * 1000).toISOString();
+  const expiresAt = new Date(Date.now() + ttlMinutes * 60 * 1000).toISOString();
 
   const { data, error } = await supabase
     .from("tella_security_token")

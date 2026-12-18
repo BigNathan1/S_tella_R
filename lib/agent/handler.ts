@@ -713,6 +713,24 @@ async function handleOnboardedUser({
     };
   }
 
+  // Cross-channel linking (`link whatsapp` / `link telegram`) via single-use 5-minute token.
+  const lowerLink = stripCommandPrefix(trimmed).toLowerCase();
+  if (lowerLink === "link whatsapp" || lowerLink === "link telegram") {
+    const isWhatsApp = lowerLink === "link whatsapp";
+    const kind = isWhatsApp ? "link_whatsapp" : "link_telegram";
+    const token = await createResetToken(user.id, kind, origin, 5);
+    const baseUrl = (process.env.APP_BASE_URL || "https://s-tella-r.vercel.app").replace(/\/$/, "");
+    const linkUrl = `${baseUrl}/security/${token.id}`;
+    return {
+      reply: [
+        `*Link ${isWhatsApp ? "WhatsApp" : "Telegram"} to your Tella wallet*`,
+        "",
+        "Open this single-use link within 5 minutes and verify with your Passkey or PIN:",
+        linkUrl,
+      ].join("\n"),
+    };
+  }
+
   // Tier 0. Taps on our own buttons and the handful of unambiguous typed
   // commands never leave this server: no latency, no cost, and no dependency
   // on a service that may be the thing that is broken. Returns null whenever
