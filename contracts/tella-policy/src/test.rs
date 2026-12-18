@@ -459,6 +459,61 @@ fn authorize_delegate_rejects_unbounded_allowlist() {
     );
 }
 
+#[test]
+fn rolling_24h_window_boundary_at_86399_vs_86400_for_owner_and_delegate() {
+    let (env, _, owner, recipient, _, _, token_id, contract_id) = setup_env();
+    let client = TellaPolicyContractClient::new(&env, &contract_id);
+    let token = TokenClient::new(&env, &token_id);
+    let delegate = Address::generate(&env);
+    let start = 1_700_000_000u64;
+
+    // 1. Owner window boundary
+    client.set_policy(&owner, &0, &100_000_000, &0, &86_400, &None);
+    assert_eq!(
+        client.send_or_hold(&owner, &recipient, &100_000_000),
+        SendResult::Executed
+    );
+
+    // At t = start + 86_399 -> still inside current window -> ExceedsDailyLimit
+    env.ledger().set_timestamp(start + 86_399);
+    assert_eq!(
+        client.try_send_or_hold(&owner, &recipient, &1),
+        Err(Ok(Error::ExceedsDailyLimit))
+    );
+
+    // At t = start + 86_400 -> cleanly resets spent to new amount
+    env.ledger().set_timestamp(start + 86_400);
+    assert_eq!(
+        client.send_or_hold(&owner, &recipient, &25_000_000),
+        SendResult::Executed
+    );
+    assert_eq!(client.get_daily_spend(&owner).spent, 25_000_000);
+    assert_eq!(client.get_daily_spend(&owner).window_start, start + 86_400);
+
+    // 2. Delegate window boundary
+    token.approve(&owner, &contract_id, &1_000_000_000, &100_000);
+    client.set_policy(&owner, &0, &500_000_000, &0, &86_400, &None);
+    let empty_allowlist: Vec<Address> = Vec::new(&env);
+    client.authorize_delegate(&owner, &delegate, &0, &40_000_000, &0, &empty_allowlist);
+
+    let del_start = start + 86_400;
+    client.delegated_send(&owner, &delegate, &recipient, &40_000_000);
+
+    // At t = del_start + 86_399 -> still inside delegate window -> ExceedsDailyLimit
+    env.ledger().set_timestamp(del_start + 86_399);
+    assert_eq!(
+        client.try_delegated_send(&owner, &delegate, &recipient, &1),
+        Err(Ok(Error::ExceedsDailyLimit))
+    );
+
+    // At t = del_start + 86_400 -> cleanly resets delegate spent to new amount
+    env.ledger().set_timestamp(del_start + 86_400);
+    client.delegated_send(&owner, &delegate, &recipient, &15_000_000);
+    let del_window = client.get_delegate_daily_spend(&owner, &delegate);
+    assert_eq!(del_window.spent, 15_000_000);
+    assert_eq!(del_window.window_start, del_start + 86_400);
+}
+
 mod prop_invariants {
     use super::*;
     use proptest::prelude::*;
