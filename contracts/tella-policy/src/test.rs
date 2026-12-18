@@ -459,6 +459,60 @@ fn authorize_delegate_rejects_unbounded_allowlist() {
     );
 }
 
+#[test]
+fn set_guardian_rotates_and_clears_guardian_without_rewriting_spend_caps() {
+    let (env, _, owner, _, guardian1, guardian2, _, contract_id) = setup_env();
+    let client = TellaPolicyContractClient::new(&env, &contract_id);
+
+    client.set_policy(&owner, &500_000_000, &1_000_000_000, &250_000_000, &86_400, &None);
+
+    // 1. Set initial guardian
+    client.set_guardian(&owner, &Some(guardian1.clone()));
+    let expected_set = GuardianUpdated {
+        owner: owner.clone(),
+        guardian: Some(guardian1.clone()),
+    };
+    assert_eq!(
+        env.events().all().filter_by_contract(&contract_id),
+        std::vec![expected_set.to_xdr(&env, &contract_id)],
+    );
+    let p1 = client.get_policy(&owner);
+    assert_eq!(p1.guardian, Some(guardian1.clone()));
+    assert_eq!(p1.max_single, 500_000_000);
+    assert_eq!(p1.daily_limit, 1_000_000_000);
+    assert_eq!(p1.hold_threshold, 250_000_000);
+    assert_eq!(p1.hold_duration_secs, 86_400);
+
+    // 2. Rotate to guardian2
+    client.set_guardian(&owner, &Some(guardian2.clone()));
+    assert_eq!(
+        client.try_freeze(&owner, &guardian1),
+        Err(Ok(Error::Unauthorized))
+    );
+    client.freeze(&owner, &guardian2);
+    assert!(client.is_frozen(&owner));
+    client.unfreeze(&owner);
+
+    // 3. Clear guardian while preserving spend caps
+    client.set_guardian(&owner, &None);
+    let expected_clear = GuardianUpdated {
+        owner: owner.clone(),
+        guardian: None,
+    };
+    assert_eq!(
+        env.events().all().filter_by_contract(&contract_id),
+        std::vec![expected_clear.to_xdr(&env, &contract_id)],
+    );
+    assert_eq!(
+        client.try_freeze(&owner, &guardian2),
+        Err(Ok(Error::Unauthorized))
+    );
+    let p_final = client.get_policy(&owner);
+    assert_eq!(p_final.guardian, None);
+    assert_eq!(p_final.max_single, 500_000_000);
+    assert_eq!(p_final.daily_limit, 1_000_000_000);
+}
+
 mod prop_invariants {
     use super::*;
     use proptest::prelude::*;

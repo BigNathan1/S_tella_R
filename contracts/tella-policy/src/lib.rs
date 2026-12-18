@@ -171,6 +171,14 @@ pub struct PolicyUpdated {
 
 #[contractevent]
 #[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GuardianUpdated {
+    #[topic]
+    pub owner: Address,
+    pub guardian: Option<Address>,
+}
+
+#[contractevent]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub struct AccountFrozenEvent {
     #[topic]
     pub owner: Address,
@@ -435,6 +443,28 @@ impl TellaPolicyContract {
         }
         .publish(&env);
 
+        Ok(())
+    }
+
+    /// Rotates or clears `owner`'s panic-freeze guardian without rewriting existing spend caps.
+    pub fn set_guardian(
+        env: Env,
+        owner: Address,
+        guardian: Option<Address>,
+    ) -> Result<(), Error> {
+        owner.require_auth();
+
+        let mut policy: SpendPolicy = env
+            .storage()
+            .persistent()
+            .get(&DataKey::Policy(owner.clone()))
+            .unwrap_or_else(default_policy);
+        policy.guardian = guardian.clone();
+
+        set_persistent(&env, &DataKey::Policy(owner.clone()), &policy);
+        bump_instance(&env);
+
+        GuardianUpdated { owner, guardian }.publish(&env);
         Ok(())
     }
 
