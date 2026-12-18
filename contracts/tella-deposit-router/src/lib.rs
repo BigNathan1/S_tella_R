@@ -48,6 +48,8 @@ pub enum DataKey {
     Paused,
     /// Cumulative routed + credited USDC volume in stroops (instance storage).
     TotalVolume,
+    /// Optional `TellaPolicyContract` address for freeze checks on claims (instance storage).
+    PolicyContract,
     /// Deterministic 64-bit muxed_id -> active user wallet address (persistent storage).
     Route(u64),
     /// Virtual sub-balance for unactivated muxed_ids in stroops (persistent storage).
@@ -75,6 +77,7 @@ pub enum Error {
     NothingToClaim = 6,
     Unauthorized = 7,
     Overflow = 8,
+    RecipientFrozen = 9,
 }
 
 #[contractevent]
@@ -185,6 +188,21 @@ fn require_not_paused(env: &Env) -> Result<(), Error> {
         return Err(Error::ContractPaused);
     }
     Ok(())
+}
+
+fn is_recipient_frozen(env: &Env, recipient: &Address) -> bool {
+    let policy_addr: Option<Address> = env.storage().instance().get(&DataKey::PolicyContract);
+    match policy_addr {
+        None => false,
+        Some(addr) => {
+            use soroban_sdk::{IntoVal, Symbol};
+            env.invoke_contract::<bool>(
+                &addr,
+                &Symbol::new(env, "is_frozen"),
+                soroban_sdk::vec![env, recipient.clone().into_val(env)],
+            )
+        }
+    }
 }
 
 #[contract]
@@ -328,6 +346,9 @@ impl TellaDepositRouter {
         if !is_admin && !is_registered_owner {
             return Err(Error::Unauthorized);
         }
+        if is_recipient_frozen(&env, &recipient) {
+            return Err(Error::RecipientFrozen);
+        }
 
         let bal_key = DataKey::VirtualBalance(muxed_id);
         let amount: i128 = env.storage().persistent().get(&bal_key).unwrap_or(0);
@@ -372,6 +393,26 @@ impl TellaDepositRouter {
         bump_instance(&env);
         RouterUnpausedEvent { admin }.publish(&env);
         Ok(())
+    }
+
+    /// Configures or clears the optional `TellaPolicyContract` address used to
+    /// check `is_frozen(recipient)` during virtual-balance claims.
+    pub fn set_policy_contract(
+        env: Env,
+        policy_contract: Option<Address>,
+    ) -> Result<(), Error> {
+        let admin = read_admin(&env)?;
+        admin.require_auth();
+        match policy_contract {
+            Some(addr) => env.storage().instance().set(&DataKey::PolicyContract, &addr),
+            None => env.storage().instance().remove(&DataKey::PolicyContract),
+        }
+        bump_instance(&env);
+        Ok(())
+    }
+
+    pub fn get_policy_contract(env: Env) -> Option<Address> {
+        env.storage().instance().get(&DataKey::PolicyContract)
     }
 
     pub fn upgrade(env: Env, new_wasm_hash: BytesN<32>) -> Result<(), Error> {
@@ -582,5 +623,47 @@ mod test {
             .deposit(&sender, &muxed_target, &amount);
 
         assert_eq!(client.get_virtual_balance(&77), amount);
+    }
+
+    #[contract]
+    pub struct MockPolicyContract;
+
+    #[contractimpl]
+    impl MockPolicyContract {
+        pub fn set_frozen(env: Env, owner: Address, frozen: bool) {
+            env.storage().persistent().set(&owner, &frozen);
+        }
+        pub fn is_frozen(env: Env, owner: Address) -> bool {
+            env.storage().persistent().get(&owner).unwrap_or(false)
+        }
+    }
+
+    #[test]
+    fn cross_contract_policy_freeze_blocks_router_claim_until_unfrozen() {
+        let (env, router, admin, _token_id, sender, recipient) = setup();
+        let policy_id = env.register(MockPolicyContract, ());
+        let policy = MockPolicyContractClient::new(&env, &policy_id);
+
+        // Link router to policy contract
+        router.set_policy_contract(&Some(policy_id.clone()));
+        assert_eq!(router.get_policy_contract(), Some(policy_id));
+
+        let muxed_id = 888u64;
+        let target = MuxedAddress::new(router.address.clone(), muxed_id);
+        router.deposit(&sender, &target, &(25 * USDC));
+
+        // Freeze recipient -> router claim must fail with RecipientFrozen
+        policy.set_frozen(&recipient, &true);
+        assert_eq!(
+            router.try_claim(&admin, &muxed_id, &recipient),
+            Err(Ok(Error::RecipientFrozen))
+        );
+        assert_eq!(router.get_virtual_balance(&muxed_id), 25 * USDC);
+
+        // Unfreeze recipient -> router claim succeeds
+        policy.set_frozen(&recipient, &false);
+        let claimed = router.claim(&admin, &muxed_id, &recipient);
+        assert_eq!(claimed, 25 * USDC);
+        assert_eq!(router.get_virtual_balance(&muxed_id), 0);
     }
 }
