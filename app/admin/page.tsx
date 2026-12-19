@@ -35,6 +35,6 @@ export default async function AdminPage() {
     redirect(raw ? "/admin/login?r=rejected" : "/admin/login?r=nocookie");
   }
 
-  const data = await loadDashboard();
-  return <Dashboard data={data} network={loadContractStatus()} email={identity.email} />;
+  const [data, network] = await Promise.all([loadDashboard(), loadContractStatus()]);
+  return <Dashboard data={data} network={network} email={identity.email} />;
 }
