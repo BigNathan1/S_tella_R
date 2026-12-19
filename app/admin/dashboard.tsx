@@ -1,9 +1,16 @@
+import Link from "next/link";
 import type { DashboardData, DayPoint, FunnelStage } from "@/lib/analytics/queries";
 import {
   approxTtlDays,
   type ContractCard,
   type NetworkStatus,
 } from "@/lib/admin/contract-status";
+import {
+  niceAxisMax,
+  seriesTotals,
+  SERIES_RANGES,
+  type SeriesPoint,
+} from "@/lib/analytics/series";
 import { isMainnet } from "@/lib/wallet/network";
 
 /**
@@ -36,7 +43,7 @@ export function Dashboard({
   network: NetworkStatus;
   email: string;
 }) {
-  const { headline, funnel, daily, channels, security } = data;
+  const { headline, funnel, daily, channels, security, series, seriesRange } = data;
 
   return (
     <div className="min-h-screen bg-surface-50 px-5 py-10 sm:px-8">
@@ -105,6 +112,8 @@ export function Dashboard({
         <Card title="Activity" subtitle="Last 30 days, by day">
           <DailyChart daily={daily} />
         </Card>
+
+        <GrowthCard series={series} range={seriesRange} />
 
         <div className="grid gap-6 lg:grid-cols-2">
           <Card title="Activation" subtitle="Each step as a share of the one above">
@@ -255,6 +264,181 @@ function ContractPanel({ contract: c }: { contract: ContractCard }) {
         </p>
       )}
     </section>
+  );
+}
+
+/**
+ * Growth over a 7- or 30-day window: send volume, new sponsored wallets and
+ * newly verified channels split Telegram / WhatsApp.
+ *
+ * The toggle is two links (?range=7d / ?range=30d) so the page stays
+ * server-rendered with no client JavaScript, matching the rest of /admin.
+ */
+function GrowthCard({ series, range }: { series: SeriesPoint[]; range: number }) {
+  const totals = seriesTotals(series);
+  const empty =
+    totals.sentCount === 0 &&
+    totals.newWallets === 0 &&
+    totals.telegramNew === 0 &&
+    totals.whatsappNew === 0;
+
+  return (
+    <section className="rounded-2xl border border-ink-200/70 bg-surface-0 px-5 py-5">
+      <div className="flex flex-wrap items-baseline justify-between gap-3">
+        <h2 className="font-display text-lg text-ink-900">Growth</h2>
+        <nav aria-label="Growth window" className="flex gap-1 text-xs">
+          {SERIES_RANGES.map((r) => (
+            <Link
+              key={r}
+              href={`/admin?range=${r}d`}
+              aria-current={r === range ? "page" : undefined}
+              className={
+                r === range
+                  ? "rounded-full bg-ink-900 px-3 py-1 text-surface-0"
+                  : "rounded-full border border-ink-200 px-3 py-1 text-ink-500 hover:text-ink-900"
+              }
+            >
+              {r}d
+            </Link>
+          ))}
+        </nav>
+      </div>
+
+      {empty && (
+        <p className="mt-3 text-sm text-ink-500">
+          No sends, new wallets or new channels in the last {range} days.
+        </p>
+      )}
+
+      <div className="mt-4 grid gap-6 lg:grid-cols-3">
+        <div>
+          <SeriesTitle
+            title="Send volume"
+            total={`${fmt(totals.sentUsdc)} USDC · ${fmt(totals.sentCount)} sends`}
+          />
+          <SeriesChart
+            series={series}
+            bars={[{ key: "sentUsdc", color: "var(--s-received)", label: "USDC sent" }]}
+            unit="USDC"
+          />
+        </div>
+        <div>
+          <SeriesTitle title="New sponsored wallets" total={`${fmt(totals.newWallets)} by sign-up day`} />
+          <SeriesChart
+            series={series}
+            bars={[{ key: "newWallets", color: "var(--s-received)", label: "wallets" }]}
+          />
+        </div>
+        <div>
+          <SeriesTitle title="New channels" total="Verified per day" />
+          <div className="mb-2 flex flex-wrap gap-3 text-xs text-ink-500">
+            <Key color="var(--s-received)" label={`Telegram (${fmt(totals.telegramNew)})`} />
+            <Key color="var(--s-sent)" label={`WhatsApp (${fmt(totals.whatsappNew)})`} />
+          </div>
+          <SeriesChart
+            series={series}
+            bars={[
+              { key: "telegramNew", color: "var(--s-received)", label: "Telegram" },
+              { key: "whatsappNew", color: "var(--s-sent)", label: "WhatsApp" },
+            ]}
+          />
+        </div>
+      </div>
+    </section>
+  );
+}
+
+function SeriesTitle({ title, total }: { title: string; total: string }) {
+  return (
+    <div className="mb-2">
+      <div className="text-sm text-ink-900">{title}</div>
+      <div className="text-xs text-ink-400">{total}</div>
+    </div>
+  );
+}
+
+type SeriesKey = "sentUsdc" | "newWallets" | "telegramNew" | "whatsappNew";
+
+/**
+ * Compact grouped bars over the window. The y-axis max comes from
+ * niceAxisMax, which is never 0, so an all-zero window draws a flat
+ * baseline with a "0 – 1" axis rather than NaN heights. Every day keeps its
+ * slot whether or not it had activity, and each slot carries a tooltip.
+ */
+function SeriesChart({
+  series,
+  bars,
+  unit,
+}: {
+  series: SeriesPoint[];
+  bars: { key: SeriesKey; color: string; label: string }[];
+  unit?: string;
+}) {
+  const W = 300;
+  const H = 120;
+  const PAD_B = 18;
+  const PAD_L = 28;
+  const max = niceAxisMax(series.flatMap((p) => bars.map((b) => p[b.key])));
+  const slot = (W - PAD_L) / Math.max(1, series.length);
+  const barW = Math.max(1.5, Math.min(10, (slot - 2) / bars.length - 1));
+  const y = (v: number) => (H - PAD_B) * (1 - v / max);
+
+  return (
+    <svg
+      viewBox={`0 0 ${W} ${H}`}
+      className="h-[120px] w-full"
+      role="img"
+      aria-label={`${bars.map((b) => b.label).join(" and ")} per day over ${series.length} days`}
+    >
+      {[0.5, 1].map((f) => (
+        <g key={f}>
+          <line x1={PAD_L} x2={W} y1={y(max * f)} y2={y(max * f)} className="stroke-ink-200" strokeWidth="1" />
+          <text x={PAD_L - 4} y={y(max * f) + 3} textAnchor="end" className="fill-ink-400" fontSize="9">
+            {fmt(max * f)}
+          </text>
+        </g>
+      ))}
+      <line x1={PAD_L} x2={W} y1={H - PAD_B} y2={H - PAD_B} className="stroke-ink-300" strokeWidth="1" />
+      <text x={PAD_L - 4} y={H - PAD_B + 3} textAnchor="end" className="fill-ink-400" fontSize="9">
+        0
+      </text>
+
+      {series.map((p, i) => {
+        const x0 = PAD_L + i * slot + (slot - bars.length * (barW + 1)) / 2;
+        return (
+          <g key={p.day}>
+            <title>
+              {p.day}: {bars.map((b) => `${fmt(p[b.key])} ${unit ?? b.label}`).join(", ")}
+            </title>
+            <rect x={PAD_L + i * slot} y={0} width={slot} height={H - PAD_B} fill="transparent" />
+            {bars.map((b, j) =>
+              p[b.key] > 0 ? (
+                <rect
+                  key={b.key}
+                  x={x0 + j * (barW + 1)}
+                  y={y(p[b.key])}
+                  width={barW}
+                  height={H - PAD_B - y(p[b.key])}
+                  rx="1.5"
+                  fill={b.color}
+                />
+              ) : null,
+            )}
+          </g>
+        );
+      })}
+
+      {series.length > 0 && (
+        <>
+          <text x={PAD_L} y={H - 4} className="fill-ink-400" fontSize="9">
+            {shortDay(series[0].day)}
+          </text>
+          <text x={W} y={H - 4} textAnchor="end" className="fill-ink-400" fontSize="9">
+            {shortDay(series[series.length - 1].day)}
+          </text>
+        </>
+      )}
+    </svg>
   );
 }
 

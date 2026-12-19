@@ -36,6 +36,10 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   TTL (plus the WASM hash it actually executes) read over Stellar RPC with a
   4s timeout. A failed RPC read degrades that card to "TTL unavailable" with
   a fixed reason and never fails the page.
+- `/admin` growth charts with a 7d / 30d toggle (`?range=7d|30d`): daily send
+  volume, new sponsored wallets and newly verified channels split Telegram /
+  WhatsApp, bucketed in Postgres by `migrations/0030_admin_daily_series.sql`
+  and drawn as plain SVG. `/api/admin/stats` accepts the same `range`.
 
 ### Changed
 

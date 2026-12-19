@@ -529,3 +529,24 @@ See `.env.example` for the full list.
 ### `0029_onchain_policy_hold_id.sql`
 
 Adds nullable `onchain_hold_id bigint` (plus a partial index) to `tella_held_send` so queued 24-hour sends created via `TellaPolicyContract.send_or_hold` can be reconciled with `/api/cron/release-holds` and panic-freeze cancellations on-chain.
+
+### `0030_admin_daily_series.sql` — apply BEFORE the code that uses it
+
+`tella_admin_daily_series(p_days)`, backing the `/admin` growth charts
+(7d / 30d toggle). Same rules as `0020`: `stable`, a single SELECT, not
+`security definer`. `/admin` calls it on every load, so the page returns an
+error until it is applied.
+
+Each source table is grouped by day once and joined onto a `generate_series`
+of the window, so quiet days come back as zeros and the cost does not grow
+with the window. `p_days` is clamped to 1..90.
+
+`new_wallets` counts users with an active wallet by the day they **signed
+up** — the schema has no wallet-activation timestamp, and the sponsored
+wallet is provisioned during onboarding. WhatsApp in the channel split is
+both of its providers (`twilio`, `meta`).
+
+```sql
+select * from tella_admin_daily_series(7);
+select count(*) from tella_admin_daily_series(30);  -- 30
+```
