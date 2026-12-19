@@ -25,6 +25,11 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   and safe-retry transaction bookkeeping.
 - `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `LICENSE` — OSS
   hygiene docs.
+- `/admin` shows the active Stellar network as a `Testnet MVP` / `Mainnet`
+  badge and a `tella-policy` card with the contract ID linked to
+  StellarExpert, or `pending_deploy` when no contract ID is configured
+  (`lib/admin/contract-status.ts`). `/api/admin/stats` returns the same as
+  `network`.
 
 ### Changed
 

@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { ADMIN_COOKIE_NAME, readAdminCookie } from "@/lib/admin/session";
+import { loadContractStatus } from "@/lib/admin/contract-status";
 import { loadDashboard } from "@/lib/analytics/queries";
 import { Dashboard } from "./dashboard";
 
@@ -35,5 +36,5 @@ export default async function AdminPage() {
   }
 
   const data = await loadDashboard();
-  return <Dashboard data={data} email={identity.email} />;
+  return <Dashboard data={data} network={loadContractStatus()} email={identity.email} />;
 }
