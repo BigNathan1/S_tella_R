@@ -330,11 +330,17 @@ function GrowthCard({ series, range }: { series: SeriesPoint[]; range: number })
           />
         </div>
         <div>
-          <SeriesTitle title="New channels" total="Verified per day" />
-          <div className="mb-2 flex flex-wrap gap-3 text-xs text-ink-500">
-            <Key color="var(--s-received)" label={`Telegram (${fmt(totals.telegramNew)})`} />
-            <Key color="var(--s-sent)" label={`WhatsApp (${fmt(totals.whatsappNew)})`} />
-          </div>
+          {/* The legend sits on the subtitle line so all three charts
+              start at the same height. */}
+          <SeriesTitle
+            title="New channels, verified per day"
+            total={
+              <span className="flex flex-wrap gap-3">
+                <Key color="var(--s-received)" label={`Telegram (${fmt(totals.telegramNew)})`} />
+                <Key color="var(--s-sent)" label={`WhatsApp (${fmt(totals.whatsappNew)})`} />
+              </span>
+            }
+          />
           <SeriesChart
             series={series}
             bars={[
@@ -348,7 +354,7 @@ function GrowthCard({ series, range }: { series: SeriesPoint[]; range: number })
   );
 }
 
-function SeriesTitle({ title, total }: { title: string; total: string }) {
+function SeriesTitle({ title, total }: { title: string; total: React.ReactNode }) {
   return (
     <div className="mb-2">
       <div className="text-sm text-ink-900">{title}</div>
@@ -376,12 +382,13 @@ function SeriesChart({
 }) {
   const W = 300;
   const H = 120;
+  const PAD_T = 8; // room for the top axis label, which would otherwise clip
   const PAD_B = 18;
   const PAD_L = 28;
   const max = niceAxisMax(series.flatMap((p) => bars.map((b) => p[b.key])));
   const slot = (W - PAD_L) / Math.max(1, series.length);
   const barW = Math.max(1.5, Math.min(10, (slot - 2) / bars.length - 1));
-  const y = (v: number) => (H - PAD_B) * (1 - v / max);
+  const y = (v: number) => PAD_T + (H - PAD_B - PAD_T) * (1 - v / max);
 
   return (
     <svg
@@ -390,14 +397,14 @@ function SeriesChart({
       role="img"
       aria-label={`${bars.map((b) => b.label).join(" and ")} per day over ${series.length} days`}
     >
+      {/* Gridlines at half and full scale; only the full-scale one is
+          labelled, so count charts never show a fractional tick (0.5, 2.5). */}
       {[0.5, 1].map((f) => (
-        <g key={f}>
-          <line x1={PAD_L} x2={W} y1={y(max * f)} y2={y(max * f)} className="stroke-ink-200" strokeWidth="1" />
-          <text x={PAD_L - 4} y={y(max * f) + 3} textAnchor="end" className="fill-ink-400" fontSize="9">
-            {fmt(max * f)}
-          </text>
-        </g>
+        <line key={f} x1={PAD_L} x2={W} y1={y(max * f)} y2={y(max * f)} className="stroke-ink-200" strokeWidth="1" />
       ))}
+      <text x={PAD_L - 4} y={y(max) + 3} textAnchor="end" className="fill-ink-400" fontSize="9">
+        {fmt(max)}
+      </text>
       <line x1={PAD_L} x2={W} y1={H - PAD_B} y2={H - PAD_B} className="stroke-ink-300" strokeWidth="1" />
       <text x={PAD_L - 4} y={H - PAD_B + 3} textAnchor="end" className="fill-ink-400" fontSize="9">
         0
@@ -407,8 +414,10 @@ function SeriesChart({
         const x0 = PAD_L + i * slot + (slot - bars.length * (barW + 1)) / 2;
         return (
           <g key={p.day}>
+            {/* One string, not mixed JSX children: React requires <title>
+                content to be a single text value. */}
             <title>
-              {p.day}: {bars.map((b) => `${fmt(p[b.key])} ${unit ?? b.label}`).join(", ")}
+              {`${p.day}: ${bars.map((b) => `${fmt(p[b.key])} ${unit ?? b.label}`).join(", ")}`}
             </title>
             <rect x={PAD_L + i * slot} y={0} width={slot} height={H - PAD_B} fill="transparent" />
             {bars.map((b, j) =>
