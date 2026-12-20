@@ -26,14 +26,28 @@ This single command runs:
 5. Rust Clippy with `-D warnings` across both Protocol 30 contracts (`cargo clippy --workspace --lib -- -D warnings`)
 6. Rust Soroban unit & property-based tests (`cargo test --workspace --lib`)
 
-## Terminal CLI (`pnpm tella`)
+## Terminal CLI & Stellar CLI Plugin (`stellar tella` / `pnpm tella`)
+
+`package.json` exposes a `stellar-tella` binary (`bin/stellar-tella.mjs`) so `stellar-cli` 30+ automatically discovers it as an official plugin (`stellar tella <command>`).
 
 ```bash
-pnpm tella status                          # Live Mainnet/Testnet RPC + contract + SEP-55 status
-pnpm tella muxed --user @alice             # Derive deterministic Protocol 30 W... deposit address
-pnpm tella policy --owner <G...>           # Inspect on-chain tella-policy state & freeze status
-pnpm tella send --to @alice --usdc 5 --dry-run  # Simulate a policy-guarded transfer
+# Link the plugin globally on your PATH (once)
+pnpm link --global      # or: npm link
+
+# Invoke directly via stellar-cli 30+
+stellar tella status                              # Live Mainnet/Testnet RPC + contract + SEP-55 status
+stellar tella muxed --user @alice                 # Derive deterministic Protocol 30 W... deposit address
+stellar tella policy --owner <G...>               # Inspect on-chain tella-policy state & freeze status
+stellar tella send --to @alice --usdc 5 --dry-run # Simulate a policy-guarded transfer
+
+# Or run from the repo without global installation
+pnpm tella status
+pnpm tella muxed --user @alice
+pnpm tella policy --owner <G...>
+pnpm tella send --to @alice --usdc 5 --dry-run
 ```
+
+See [docs/CLI_PLUGIN.md](docs/CLI_PLUGIN.md) for installation, PATH setup, environment variables, and troubleshooting.
 
 ## Live Production & Sandbox Endpoints
 
@@ -59,7 +73,9 @@ pnpm tella send --to @alice --usdc 5 --dry-run  # Simulate a policy-guarded tran
 - `app/demo/` — 15-second interactive judge sandbox (muxed `W...` generator, wallet connect, seedless passkey gasless demo)
 - `app/api/demo/testnet-sandbox/route.ts` — Gasless Testnet sandbox endpoint for `/demo`
 - `app/api/health/stellar/route.ts` — Live RPC + contract + SEP-55 Verified Source metadata
-- `scripts/tella-cli.ts` — Terminal CLI (`pnpm tella`)
+- `bin/stellar-tella.mjs` — Executable Stellar CLI plugin entrypoint (`stellar-tella`)
+- `scripts/tella-cli.ts` — Terminal CLI & plugin implementation (`stellar tella` / `pnpm tella`)
+- `docs/CLI_PLUGIN.md` — Stellar CLI plugin installation and usage guide
 - `workers/stellar-stream-worker.ts` — Fly.io background worker streaming Soroban events + Horizon USDC deposits
 - `.deployments/mainnet.json` & `.deployments/testnet.json` — Committed on-chain deployment manifests
 
