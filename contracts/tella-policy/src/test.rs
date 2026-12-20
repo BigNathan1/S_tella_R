@@ -459,6 +459,98 @@ fn authorize_delegate_rejects_unbounded_allowlist() {
     );
 }
 
+#[test]
+fn policy_and_freeze_events_emit_exact_xdr_topics() {
+    let (env, _, owner, _, guardian, _, _, contract_id) = setup_env();
+    let client = TellaPolicyContractClient::new(&env, &contract_id);
+
+    let max_single = 500_000_000i128;
+    let daily_limit = 1_000_000_000i128;
+    let hold_threshold = 250_000_000i128;
+    let hold_duration_secs = 86_400u64;
+
+    client.set_policy(
+        &owner,
+        &max_single,
+        &daily_limit,
+        &hold_threshold,
+        &hold_duration_secs,
+        &Some(guardian.clone()),
+    );
+    let expected_policy_event = PolicyUpdated {
+        owner: owner.clone(),
+        max_single,
+        daily_limit,
+        hold_threshold,
+        hold_duration_secs,
+    };
+    assert_eq!(
+        env.events().all().filter_by_contract(&contract_id),
+        std::vec![expected_policy_event.to_xdr(&env, &contract_id)],
+    );
+
+    client.freeze(&owner, &guardian);
+    let expected_frozen_event = AccountFrozenEvent {
+        owner: owner.clone(),
+        caller: guardian.clone(),
+    };
+    assert_eq!(
+        env.events().all().filter_by_contract(&contract_id),
+        std::vec![expected_frozen_event.to_xdr(&env, &contract_id)],
+    );
+
+    client.unfreeze(&owner);
+    let expected_unfrozen_event = AccountUnfrozenEvent {
+        owner: owner.clone(),
+    };
+    assert_eq!(
+        env.events().all().filter_by_contract(&contract_id),
+        std::vec![expected_unfrozen_event.to_xdr(&env, &contract_id)],
+    );
+}
+
+#[test]
+fn delegate_authorized_and_revoked_emit_exact_xdr_topics() {
+    let (env, _, owner, recipient, _, _, _, contract_id) = setup_env();
+    let client = TellaPolicyContractClient::new(&env, &contract_id);
+    let delegate = Address::generate(&env);
+
+    let max_single = 250_000_000i128;
+    let daily_limit = 400_000_000i128;
+    let expires_at = 1_700_003_600u64;
+    let allowlist = soroban_sdk::vec![&env, recipient];
+
+    client.authorize_delegate(
+        &owner,
+        &delegate,
+        &max_single,
+        &daily_limit,
+        &expires_at,
+        &allowlist,
+    );
+    let expected_authorized = DelegateAuthorized {
+        owner: owner.clone(),
+        delegate: delegate.clone(),
+        max_single,
+        daily_limit,
+        expires_at,
+    };
+    assert_eq!(
+        env.events().all().filter_by_contract(&contract_id),
+        std::vec![expected_authorized.to_xdr(&env, &contract_id)],
+    );
+
+    client.revoke_delegate(&owner, &delegate);
+    let expected_revoked = DelegateRevoked {
+        owner: owner.clone(),
+        delegate: delegate.clone(),
+    };
+    assert_eq!(
+        env.events().all().filter_by_contract(&contract_id),
+        std::vec![expected_revoked.to_xdr(&env, &contract_id)],
+    );
+}
+
 mod prop_invariants {
     use super::*;
     use proptest::prelude::*;
