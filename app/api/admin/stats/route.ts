@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { cookies } from "next/headers";
 import { ADMIN_COOKIE_NAME, readAdminCookie } from "@/lib/admin/session";
 import { loadDashboard } from "@/lib/analytics/queries";
+import { getSponsorXlmStatus } from "@/lib/wallet/sponsor-status";
 
 export const dynamic = "force-dynamic";
 
@@ -22,7 +23,11 @@ export async function GET() {
   }
 
   try {
-    return NextResponse.json(await loadDashboard());
+    const [dashboard, sponsor] = await Promise.all([
+      loadDashboard(),
+      getSponsorXlmStatus(),
+    ]);
+    return NextResponse.json({ ...dashboard, sponsor });
   } catch (err) {
     console.error("[admin] stats failed", err);
     return NextResponse.json({ error: "Couldn't load stats" }, { status: 500 });

@@ -1,4 +1,5 @@
 import type { DashboardData, DayPoint, FunnelStage } from "@/lib/analytics/queries";
+import type { SponsorXlmStatus } from "@/lib/wallet/sponsor-status";
 import { isMainnet } from "@/lib/wallet/network";
 
 /**
@@ -24,9 +25,11 @@ const SERIES = {
 
 export function Dashboard({
   data,
+  sponsor,
   email,
 }: {
   data: DashboardData;
+  sponsor?: SponsorXlmStatus;
   email: string;
 }) {
   const { headline, funnel, daily, channels, security } = data;
@@ -78,6 +81,41 @@ export function Dashboard({
             </>
           )}
         </p>
+
+        {sponsor && (
+          <div
+            className={`rounded-2xl border px-4 py-3 text-sm ${
+              sponsor.lowBalance
+                ? "border-amber-300 bg-amber-50 text-amber-900"
+                : "border-ink-200/70 bg-surface-0 text-ink-700"
+            }`}
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <span className="font-semibold">Sponsor XLM Balance: </span>
+                {!sponsor.configured ? (
+                  <span className="text-ink-500">Not configured</span>
+                ) : sponsor.xlmBalance === null ? (
+                  <span className="text-ink-500">Unavailable (Horizon unreachable)</span>
+                ) : (
+                  <strong className="font-mono">
+                    {sponsor.xlmBalance.toFixed(2)} XLM
+                  </strong>
+                )}
+                {sponsor.publicKey && (
+                  <span className="ml-2 font-mono text-xs text-ink-500">
+                    ({sponsor.publicKey.slice(0, 6)}…{sponsor.publicKey.slice(-4)})
+                  </span>
+                )}
+              </div>
+              {sponsor.lowBalance && (
+                <span className="rounded-full border border-amber-400 bg-amber-100 px-2.5 py-0.5 text-xs font-semibold text-amber-900">
+                  Low balance (&lt; {sponsor.thresholdXlm} XLM) — top up sponsor
+                </span>
+              )}
+            </div>
+          </div>
+        )}
 
         <section className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           <Stat label="Users" value={headline.users} sub={`+${headline.newThisWeek} this week`} />
