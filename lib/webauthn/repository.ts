@@ -16,6 +16,63 @@ export interface StoredCredential {
   transports: string[] | null;
 }
 
+/**
+ * Safe UI projection of an enrolled WebAuthn passkey — never includes raw public keys.
+ */
+export interface CredentialSummary {
+  credential_id: string;
+  device_label: string | null;
+  created_at: string;
+  last_used_at: string | null;
+}
+
+export async function listCredentialSummaries(
+  userId: string,
+): Promise<CredentialSummary[]> {
+  const supabase = getSupabaseAdmin();
+  const { data, error } = await supabase
+    .from("tella_webauthn_credentials")
+    .select("credential_id, device_label, created_at, last_used_at")
+    .eq("user_id", userId)
+    .order("created_at", { ascending: false });
+
+  if (error) throw new Error(`listCredentialSummaries: ${error.message}`);
+  return (data ?? []) as CredentialSummary[];
+}
+
+export async function renameCredential(
+  userId: string,
+  credentialId: string,
+  deviceLabel: string,
+): Promise<boolean> {
+  const supabase = getSupabaseAdmin();
+  const { data, error } = await supabase
+    .from("tella_webauthn_credentials")
+    .update({ device_label: deviceLabel.trim().slice(0, 64) })
+    .eq("user_id", userId)
+    .eq("credential_id", credentialId)
+    .select("credential_id");
+
+  if (error) throw new Error(`renameCredential: ${error.message}`);
+  return (data ?? []).length > 0;
+}
+
+export async function revokeCredential(
+  userId: string,
+  credentialId: string,
+): Promise<boolean> {
+  const supabase = getSupabaseAdmin();
+  const { data, error } = await supabase
+    .from("tella_webauthn_credentials")
+    .delete()
+    .eq("user_id", userId)
+    .eq("credential_id", credentialId)
+    .select("credential_id");
+
+  if (error) throw new Error(`revokeCredential: ${error.message}`);
+  return (data ?? []).length > 0;
+}
+
 export type ChallengeKind = "registration" | "authentication";
 
 const CHALLENGE_TTL_SECONDS = 300;
