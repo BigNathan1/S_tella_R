@@ -23,6 +23,7 @@ export default function HomePage() {
       <main>
         <Hero />
 
+        
         <HowItWorksWrapper>
           {/* Sticky header — pins below the navbar while the feature cards stack underneath */}
           <div className="relative z-10 bg-[#E6EEFF] md:sticky md:top-[72px]">
@@ -83,3 +84,4 @@ export default function HomePage() {
     </>
   );
 }
+
