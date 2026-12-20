@@ -49,6 +49,10 @@ import { classifyRecipient, type ParsedSendIntent } from "@/lib/agent/parse-send
 import { mapDecodedSend } from "@/lib/agent/map-decoded-send";
 import { decode, decodeFollowUp, SendamUnavailableError } from "@/lib/sendam-ai/client";
 import { fastPathDecode, stripCommandPrefix } from "@/lib/agent/fast-path";
+import {
+  buildUserMuxedDeposit,
+  getDepositRouterContractId,
+} from "@/lib/wallet/muxed-deposit";
 import { checkConfidence, sanitizeModelReply } from "@/lib/agent/confidence";
 import { nextQuestionFor } from "@/lib/sendam-ai/flows";
 import { REPLIES, pickReply } from "@/lib/agent/replies";
@@ -710,6 +714,42 @@ async function handleOnboardedUser({
         "I'll send your wallet address and 4-digit PIN link as soon as it's active.",
       ].join("\n"),
       sideEffect: { kind: "provision_wallet", userId: user.id },
+    };
+  }
+
+  // Protocol 30 CAP-0084 `/muxed` command: returns deterministic `W...`
+  // zero-reserve deposit address alongside the user's classic `G...` address.
+  const normalizedMuxed = stripCommandPrefix(trimmed).toLowerCase();
+  if (
+    normalizedMuxed === "muxed" ||
+    normalizedMuxed === "muxed address" ||
+    normalizedMuxed === "muxed deposit"
+  ) {
+    const routerContractId =
+      getDepositRouterContractId() ?? getDepositRouterContractId("TESTNET");
+    if (!routerContractId) {
+      return {
+        reply: `Protocol 30 muxed deposits aren't configured on this network yet, ${name}.`,
+      };
+    }
+    const identifier = user.whatsapp_number.startsWith("tg:")
+      ? user.whatsapp_number
+      : `tg:${user.whatsapp_number}`;
+    const deposit = buildUserMuxedDeposit(identifier, routerContractId);
+    const lines = [
+      `*Protocol 30 Zero-Reserve Deposit Address (${name})*`,
+      "",
+      `Muxed address (\`W...\`):`,
+      `\`${deposit.muxedAddress}\``,
+      "",
+      "Send USDC here from any Stellar wallet — no XLM base reserve or trustline is required before your first deposit.",
+    ];
+    if (user.wallet_address) {
+      lines.push("", `Classic Stellar address (\`G...\`):`, `\`${user.wallet_address}\``);
+    }
+    return {
+      reply: lines.join("\n"),
+      followUp: deposit.muxedAddress,
     };
   }
 

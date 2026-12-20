@@ -36,6 +36,11 @@ export const MENU_CHOICES: Choice[] = [
   { id: "balance", title: "Balance", description: "Check your USDC balance" },
   { id: "address", title: "My address", description: "Get your wallet address" },
   {
+    id: "muxed",
+    title: "Muxed address",
+    description: "Protocol 30 W... zero-reserve deposit address",
+  },
+  {
     id: "send",
     title: "Send USDC",
     description: "Send to a number, address, or saved name",
