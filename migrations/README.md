@@ -529,3 +529,12 @@ See `.env.example` for the full list.
 ### `0029_onchain_policy_hold_id.sql`
 
 Adds nullable `onchain_hold_id bigint` (plus a partial index) to `tella_held_send` so queued 24-hour sends created via `TellaPolicyContract.send_or_hold` can be reconciled with `/api/cron/release-holds` and panic-freeze cancellations on-chain.
+
+### `0030_performance_indexes.sql`
+
+Adds idempotent composite indexes (`IF NOT EXISTS`) for hot read paths at scale:
+
+- `tella_transactions(user_id, created_at desc)` (idempotent guard matching `0004`) plus `tella_transactions(user_id, status, created_at desc)` for filtered history and rolling spend queries.
+- `tella_held_send(state, release_at)` covering state-filtered release sweeps and stuck-execution audits across all lifecycle states (`holding`, `executing`, `unknown`, etc.).
+- `tella_user_channel(provider, lower(display_name)) where display_name is not null` for sub-10ms case-insensitive channel display-name lookups per messaging provider.
+
