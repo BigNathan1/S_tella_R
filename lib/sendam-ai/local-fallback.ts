@@ -16,6 +16,42 @@ import { isStellarAddress, normalizePhone } from "@/lib/utils/phone";
  *   saved contact label. Ambiguous prose returns UNKNOWN so nothing moves.
  */
 
+/**
+ * Phrasings checked BEFORE the general read patterns, because their words
+ * collide with broader ones further down: "cancel my last transaction" must
+ * not read as HISTORY, and "how much can I send today?" must not read as
+ * BALANCE.
+ *
+ * Every target is still an intent from the closed set in ./client.ts, so
+ * nothing new reaches lib/agent/handler.ts:
+ * - Hold / pending-send cancellation -> CANCEL. The handler's CANCEL path
+ *   stops the soonest held (timelocked) send first, then the latest pending
+ *   send, and never moves money.
+ * - Spend-limit questions -> SECURITY. The rolling 24h caps and the timelock
+ *   on large sends are safety controls, and the reply is read-only.
+ * - Send-history variations -> HISTORY.
+ *
+ * CANCEL acts on a real held send, so its pattern is anchored at both ends:
+ * the message has to BE a cancellation ("cancel the held send", "no, stop
+ * it"), not merely contain the word somewhere in a longer sentence. It must
+ * also say what to cancel (a send, a hold, "it", "that"), so "cancel my
+ * wallet" or "cancel tella" are not guessed at.
+ */
+const PRIORITY_PATTERNS: Array<[RegExp, SendamIntent]> = [
+  [
+    /^(?:(?:no|ok|okay|wait)[,!.]?\s+)?(?:please\s+)?(?:cancel|stop|abort|undo|call off|don'?t send|do not send)\b(?:\s+(?:it|that|this|them|(?:my|the|that|this|all(?:\s+my)?)\s+(?:(?:held|pending|scheduled|queued|timelocked|delayed|last|latest|recent|large)\s+)*(?:\d+(?:\.\d{1,7})?\s*(?:usdc|usd|dollars?)\s+)?(?:send|sends|transfer|transfers|payment|payments|hold|holds|transaction|transactions)(?:\s+to\s+\S+)?))?\s*(?:please)?[.!]*$/i,
+    "CANCEL",
+  ],
+  [
+    /\b(?:(?:daily|spend(?:ing)?|send(?:ing)?|transfer|transaction|payment|withdrawal)\s+(?:limit|limits|cap|caps|allowance)|(?:my|the)\s+(?:limit|limits)|how much (?:more )?can i (?:send|spend|transfer)|max(?:imum)? (?:i can )?(?:send|spend|transfer))\b/i,
+    "SECURITY",
+  ],
+  [
+    /\b(?:(?:my|the)\s+(?:last|latest|recent|past|previous)\s+(?:\d+\s+)?(?:sends|transfers|payments)|(?:send|sent|transfer|payment)s?\s+(?:history|log|list)|what (?:have|did) i (?:send|sent|pay|paid|receive|received)|who (?:have|did) i (?:send|sent|pay|paid))\b/i,
+    "HISTORY",
+  ],
+];
+
 const READ_PATTERNS: Array<[RegExp, SendamIntent]> = [
   [/\b(balance|how much do i have|funds|wallet total)\b/i, "BALANCE"],
   [/\b(address|wallet id|public key|receive|deposit)\b/i, "ADDRESS"],
@@ -27,7 +63,10 @@ const READ_PATTERNS: Array<[RegExp, SendamIntent]> = [
   [/\b(how does (this|it|tella) work|how it works)\b/i, "HOW_IT_WORKS"],
   [/\b(what is tella|about tella|who are you)\b/i, "ABOUT"],
   [/\b(create wallet|new wallet|setup wallet|set up wallet)\b/i, "CREATE_WALLET"],
-  [/\b(help|menu|commands|what can you do)\b/i, "HELP"],
+  [
+    /\b(help|menu|commands|what can you do|what can i do|options|instructions|get started|how do i use (?:this|it|tella)|i'?m (?:lost|stuck|confused))\b/i,
+    "HELP",
+  ],
   [/^(yes|yep|yeah|sure|ok|okay|confirm|proceed)$/i, "AFFIRM"],
   [/^(cancel|stop|abort|nevermind|never mind|no)$/i, "CANCEL"],
   [/^(hi|hello|hey|yo|gm|good morning|good afternoon|good evening)\b/i, "GREETING"],
@@ -84,7 +123,7 @@ export function localDecodeFallback(text: string): DecodedIntent {
     }
   }
 
-  for (const [pattern, intent] of READ_PATTERNS) {
+  for (const [pattern, intent] of [...PRIORITY_PATTERNS, ...READ_PATTERNS]) {
     if (pattern.test(trimmed)) {
       return makeIntent(intent, { confidence: 0.9 });
     }

@@ -25,6 +25,9 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   and safe-retry transaction bookkeeping.
 - `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `LICENSE` — OSS
   hygiene docs.
+- Local fallback decoder (used without `SENDAM_AI_BASE_URL`) understands
+  hold / pending-send cancellation phrasings, spend-limit questions and more
+  help and send-history variations, without loosening the strict `SEND` rules.
 
 ### Changed
 
