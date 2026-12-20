@@ -539,3 +539,222 @@ mod prop_invariants {
         }
     }
 }
+
+mod prop_delegate_caps {
+    use super::*;
+    use proptest::prelude::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(64))]
+
+        #[test]
+        fn prop_delegate_caps_enforced_alongside_owner_global_caps(
+            owner_max_single in 10_000_000i128..=1_000_000_000i128,
+            owner_daily_limit in 100_000_000i128..=5_000_000_000i128,
+            delegate_max_single in 10_000_000i128..=500_000_000i128,
+            delegate_daily_limit in 50_000_000i128..=1_000_000_000i128,
+            send_amount in 1i128..=1_000_000_000i128,
+        ) {
+            let (env, _, owner, recipient, _, _, token_id, contract_id) = setup_env();
+            let client = TellaPolicyContractClient::new(&env, &contract_id);
+            let token = TokenClient::new(&env, &token_id);
+            let delegate = Address::generate(&env);
+
+            token.approve(&owner, &contract_id, &10_000_000_000i128, &100_000);
+
+            client.set_policy(
+                &owner,
+                &owner_max_single,
+                &owner_daily_limit,
+                &0,
+                &86_400,
+                &None,
+            );
+
+            let allowlist = soroban_sdk::vec![&env, recipient.clone()];
+            client.authorize_delegate(
+                &owner,
+                &delegate,
+                &delegate_max_single,
+                &delegate_daily_limit,
+                &0,
+                &allowlist,
+            );
+
+            let delegate_can_send = send_amount <= delegate_max_single
+                && send_amount <= owner_max_single
+                && send_amount <= delegate_daily_limit
+                && send_amount <= owner_daily_limit;
+
+            let res = client.try_delegated_send(&owner, &delegate, &recipient, &send_amount);
+
+            if delegate_can_send {
+                prop_assert_eq!(res, Ok(()));
+                prop_assert_eq!(token.balance(&recipient), send_amount);
+                prop_assert_eq!(client.get_delegate_daily_spend(&owner, &delegate).spent, send_amount);
+                prop_assert_eq!(client.get_daily_spend(&owner).spent, send_amount);
+            } else {
+                prop_assert!(res.is_err());
+                prop_assert_eq!(token.balance(&recipient), 0);
+            }
+        }
+
+        #[test]
+        fn prop_delegate_daily_cap_independent_from_owner_daily_cap(
+            delegate_daily_limit in 100_000_000i128..=500_000_000i128,
+            owner_daily_limit in 1_000_000_000i128..=5_000_000_000i128,
+            first_send in 1i128..=400_000_000i128,
+            second_send in 1i128..=400_000_000i128,
+        ) {
+            let (env, _, owner, recipient, _, _, token_id, contract_id) = setup_env();
+            let client = TellaPolicyContractClient::new(&env, &contract_id);
+            let token = TokenClient::new(&env, &token_id);
+            let delegate = Address::generate(&env);
+
+            token.approve(&owner, &contract_id, &10_000_000_000i128, &100_000);
+            client.set_policy(&owner, &0, &owner_daily_limit, &0, &86_400, &None);
+
+            let allowlist = soroban_sdk::vec![&env, recipient.clone()];
+            client.authorize_delegate(&owner, &delegate, &0, &delegate_daily_limit, &0, &allowlist);
+
+            let _ = client.try_delegated_send(&owner, &delegate, &recipient, &first_send);
+            let _ = client.try_delegated_send(&owner, &delegate, &recipient, &second_send);
+
+            let delegate_spent = client.get_delegate_daily_spend(&owner, &delegate).spent;
+            let owner_spent = client.get_daily_spend(&owner).spent;
+
+            prop_assert!(delegate_spent <= delegate_daily_limit);
+            prop_assert!(owner_spent <= owner_daily_limit);
+            prop_assert_eq!(delegate_spent, owner_spent);
+        }
+
+        #[test]
+        fn prop_delegate_expiry_blocks_after_timestamp(
+            delegate_max_single in 50_000_000i128..=500_000_000i128,
+            delegate_daily_limit in 100_000_000i128..=1_000_000_000i128,
+            expiry_offset in 1u64..=7_200u64,
+            send_amount in 1i128..=300_000_000i128,
+        ) {
+            let (env, _, owner, recipient, _, _, token_id, contract_id) = setup_env();
+            let client = TellaPolicyContractClient::new(&env, &contract_id);
+            let token = TokenClient::new(&env, &token_id);
+            let delegate = Address::generate(&env);
+
+            token.approve(&owner, &contract_id, &10_000_000_000i128, &100_000);
+            client.set_policy(&owner, &0, &0, &0, &86_400, &None);
+
+            let expires_at = 1_700_000_000 + expiry_offset;
+            let allowlist = soroban_sdk::vec![&env, recipient.clone()];
+            client.authorize_delegate(
+                &owner,
+                &delegate,
+                &delegate_max_single,
+                &delegate_daily_limit,
+                &expires_at,
+                &allowlist,
+            );
+
+            // Before expiry: should succeed if within caps
+            env.ledger().set_timestamp(1_700_000_000 + expiry_offset / 2);
+            let before_expiry = client.try_delegated_send(&owner, &delegate, &recipient, &send_amount);
+            let can_send_before = send_amount <= delegate_max_single && send_amount <= delegate_daily_limit;
+            if can_send_before {
+                prop_assert_eq!(before_expiry, Ok(()));
+            }
+
+            // At/after expiry: must fail with DelegateExpired
+            env.ledger().set_timestamp(expires_at);
+            let after_expiry = client.try_delegated_send(&owner, &delegate, &recipient, &send_amount);
+            prop_assert_eq!(after_expiry, Err(Ok(Error::DelegateExpired)));
+        }
+
+        #[test]
+        fn prop_delegate_allowlist_restricts_recipients(
+            send_amount in 10_000_000i128..=200_000_000i128,
+            allowlist_size in 1usize..=5usize,
+        ) {
+            let (env, _, owner, _, _, _, token_id, contract_id) = setup_env();
+            let client = TellaPolicyContractClient::new(&env, &contract_id);
+            let token = TokenClient::new(&env, &token_id);
+            let delegate = Address::generate(&env);
+
+            token.approve(&owner, &contract_id, &10_000_000_000i128, &100_000);
+            client.set_policy(&owner, &0, &0, &0, &86_400, &None);
+
+            let mut allowed = Vec::new(&env);
+            let mut not_allowed = Vec::new(&env);
+
+            for i in 0..allowlist_size {
+                allowed.push_back(Address::generate(&env));
+            }
+            for _ in 0..3 {
+                not_allowed.push_back(Address::generate(&env));
+            }
+
+            client.authorize_delegate(&owner, &delegate, &0, &0, &0, &allowed);
+
+            // Allowed recipients should succeed
+            for recipient in allowed.iter() {
+                let res = client.try_delegated_send(&owner, &delegate, &recipient, &send_amount);
+                prop_assert_eq!(res, Ok(()));
+            }
+
+            // Not-allowed recipients should fail
+            for recipient in not_allowed.iter() {
+                let res = client.try_delegated_send(&owner, &delegate, &recipient, &send_amount);
+                prop_assert_eq!(res, Err(Ok(Error::RecipientNotAllowed)));
+            }
+        }
+
+        #[test]
+        fn prop_owner_freeze_blocks_all_delegate_sends(
+            send_amount in 10_000_000i128..=500_000_000i128,
+        ) {
+            let (env, _, owner, recipient, guardian, _, token_id, contract_id) = setup_env();
+            let client = TellaPolicyContractClient::new(&env, &contract_id);
+            let token = TokenClient::new(&env, &token_id);
+            let delegate = Address::generate(&env);
+
+            token.approve(&owner, &contract_id, &10_000_000_000i128, &100_000);
+            client.set_policy(&owner, &0, &0, &0, &86_400, &Some(guardian.clone()));
+
+            let allowlist = soroban_sdk::vec![&env, recipient.clone()];
+            client.authorize_delegate(&owner, &delegate, &0, &0, &0, &allowlist);
+
+            // Freeze via guardian
+            client.freeze(&owner, &guardian);
+
+            // All delegate sends must be blocked
+            let res = client.try_delegated_send(&owner, &delegate, &recipient, &send_amount);
+            prop_assert_eq!(res, Err(Ok(Error::AccountFrozen)));
+            prop_assert_eq!(token.balance(&recipient), 0);
+        }
+
+        #[test]
+        fn prop_revocation_immediately_blocks_delegate(
+            send_amount in 10_000_000i128..=200_000_000i128,
+        ) {
+            let (env, _, owner, recipient, _, _, token_id, contract_id) = setup_env();
+            let client = TellaPolicyContractClient::new(&env, &contract_id);
+            let token = TokenClient::new(&env, &token_id);
+            let delegate = Address::generate(&env);
+
+            token.approve(&owner, &contract_id, &10_000_000_000i128, &100_000);
+            client.set_policy(&owner, &0, &0, &0, &86_400, &None);
+
+            let allowlist = soroban_sdk::vec![&env, recipient.clone()];
+            client.authorize_delegate(&owner, &delegate, &0, &0, &0, &allowlist);
+
+            // Before revocation: should succeed
+            let before = client.try_delegated_send(&owner, &delegate, &recipient, &send_amount);
+            prop_assert_eq!(before, Ok(()));
+
+            // Revoke
+            client.revoke_delegate(&owner, &delegate);
+
+            // After revocation: must fail
+            let after = client.try_delegated_send(&owner, &delegate, &recipient, &send_amount);
+            prop_assert_eq!(after, Err(Ok(Error::DelegateNotAuthorized)));
+        }
+    }
+}
