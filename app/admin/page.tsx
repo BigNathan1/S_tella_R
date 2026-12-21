@@ -1,6 +1,7 @@
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { ADMIN_COOKIE_NAME, readAdminCookie } from "@/lib/admin/session";
+import { loadContractStatus } from "@/lib/admin/contract-status";
 import { loadDashboard } from "@/lib/analytics/queries";
 import { getSponsorXlmStatus } from "@/lib/wallet/sponsor-status";
 import { Dashboard } from "./dashboard";
@@ -39,5 +40,12 @@ export default async function AdminPage() {
     loadDashboard(),
     getSponsorXlmStatus(),
   ]);
-  return <Dashboard data={data} sponsor={sponsor} email={identity.email} />;
+  return (
+    <Dashboard
+      data={data}
+      sponsor={sponsor}
+      network={loadContractStatus()}
+      email={identity.email}
+    />
+  );
 }

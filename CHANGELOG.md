@@ -34,6 +34,11 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
 - Local fallback decoder (used without `SENDAM_AI_BASE_URL`) understands
   hold / pending-send cancellation phrasings, spend-limit questions and more
   help and send-history variations, without loosening the strict `SEND` rules.
+- `/admin` shows the active Stellar network as a `Testnet MVP` / `Mainnet`
+  badge and a `tella-policy` card with the contract ID linked to
+  StellarExpert, or `pending_deploy` when no contract ID is configured
+  (`lib/admin/contract-status.ts`). `/api/admin/stats` returns the same as
+  `network`.
 
 ### Changed
 
