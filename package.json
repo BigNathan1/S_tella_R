@@ -2,6 +2,9 @@
   "name": "tella",
   "version": "0.1.0",
   "private": true,
+  "bin": {
+    "stellar-tella": "./bin/stellar-tella.mjs"
+  },
   "scripts": {
     "dev": "next dev",
     "build": "next build",
