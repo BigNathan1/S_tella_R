@@ -3,6 +3,7 @@ import { redirect } from "next/navigation";
 import { ADMIN_COOKIE_NAME, readAdminCookie } from "@/lib/admin/session";
 import { loadContractStatus } from "@/lib/admin/contract-status";
 import { loadDashboard } from "@/lib/analytics/queries";
+import { getSponsorXlmStatus } from "@/lib/wallet/sponsor-status";
 import { Dashboard } from "./dashboard";
 
 export const dynamic = "force-dynamic";
@@ -35,6 +36,17 @@ export default async function AdminPage() {
     redirect(raw ? "/admin/login?r=rejected" : "/admin/login?r=nocookie");
   }
 
-  const [data, network] = await Promise.all([loadDashboard(), loadContractStatus()]);
-  return <Dashboard data={data} network={network} email={identity.email} />;
+  const [data, sponsor, network] = await Promise.all([
+    loadDashboard(),
+    getSponsorXlmStatus(),
+    loadContractStatus(),
+  ]);
+  return (
+    <Dashboard
+      data={data}
+      sponsor={sponsor}
+      network={network}
+      email={identity.email}
+    />
+  );
 }

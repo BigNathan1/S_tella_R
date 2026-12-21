@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReturnTarget } from "@/lib/messaging/return-link";
+import type { CredentialSummary } from "@/lib/webauthn/repository";
 import { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "framer-motion";
 
@@ -22,15 +23,20 @@ type Stage =
 export function SecurityClient({
   token,
   hasPasskey,
+  hasPin = false,
+  credentials: initialCredentials = [],
   isFirstTime = false,
   returnTo,
 }: {
   token: string;
   hasPasskey: boolean;
+  hasPin?: boolean;
+  credentials?: CredentialSummary[];
   isFirstTime?: boolean;
   returnTo: ReturnTarget;
 }) {
   const [stage, setStage] = useState<Stage>({ kind: "form" });
+  const [credentials, setCredentials] = useState<CredentialSummary[]>(initialCredentials);
 
   return (
     <motion.div
@@ -59,12 +65,22 @@ export function SecurityClient({
             transition={{ duration: 0.22, ease: EASE }}
           >
             {stage.kind === "form" && (
-              <ResetForm
-                token={token}
-                hasPasskey={hasPasskey}
-                isFirstTime={isFirstTime}
-                onStageChange={setStage}
-              />
+              <>
+                <ResetForm
+                  token={token}
+                  hasPasskey={hasPasskey}
+                  isFirstTime={isFirstTime}
+                  onStageChange={setStage}
+                />
+                {credentials.length > 0 && (
+                  <PasskeyDeviceList
+                    token={token}
+                    hasPin={hasPin}
+                    credentials={credentials}
+                    onChange={setCredentials}
+                  />
+                )}
+              </>
             )}
             {stage.kind === "working" && <WorkingView />}
             {stage.kind === "done" && (
@@ -304,5 +320,173 @@ function LockIcon({ className }: { className?: string }) {
     <svg viewBox="0 0 24 24" fill="currentColor" className={className}>
       <path d="M12 2a5 5 0 0 0-5 5v3H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8a2 2 0 0 0-2-2h-1V7a5 5 0 0 0-5-5Zm-3 5a3 3 0 1 1 6 0v3H9V7Z" />
     </svg>
+  );
+}
+
+function PasskeyDeviceList({
+  token,
+  hasPin,
+  credentials,
+  onChange,
+}: {
+  token: string;
+  hasPin: boolean;
+  credentials: CredentialSummary[];
+  onChange: (next: CredentialSummary[]) => void;
+}) {
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [draftLabel, setDraftLabel] = useState("");
+  const [busyId, setBusyId] = useState<string | null>(null);
+  const [notice, setNotice] = useState<string | null>(null);
+
+  const canRevoke = hasPin || credentials.length > 1;
+
+  async function handleRename(credentialId: string) {
+    if (!draftLabel.trim()) return;
+    setBusyId(credentialId);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/security/passkeys", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token, credentialId, deviceLabel: draftLabel }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setNotice(data.error || "Could not rename passkey.");
+        return;
+      }
+      onChange(
+        credentials.map((c) =>
+          c.credential_id === credentialId
+            ? { ...c, device_label: data.deviceLabel }
+            : c,
+        ),
+      );
+      setEditingId(null);
+    } catch {
+      setNotice("Network error while renaming passkey.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  async function handleRevoke(credentialId: string) {
+    if (!canRevoke) return;
+    setBusyId(credentialId);
+    setNotice(null);
+    try {
+      const res = await fetch("/api/security/passkeys", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ token, credentialId }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setNotice(data.error || "Could not revoke passkey.");
+        return;
+      }
+      onChange(credentials.filter((c) => c.credential_id !== credentialId));
+    } catch {
+      setNotice("Network error while revoking passkey.");
+    } finally {
+      setBusyId(null);
+    }
+  }
+
+  return (
+    <div className="mt-6 border-t border-ink-200/70 pt-5 space-y-3">
+      <div className="flex items-center justify-between">
+        <h2 className="text-xs font-semibold uppercase tracking-[0.16em] text-ink-400">
+          Enrolled Passkeys ({credentials.length})
+        </h2>
+        {!canRevoke && (
+          <span className="text-[11px] text-ink-400">
+            Set a PIN before revoking last device
+          </span>
+        )}
+      </div>
+
+      {notice && <p className="text-xs text-red-600">{notice}</p>}
+
+      <ul className="space-y-2">
+        {credentials.map((cred) => {
+          const isEditing = editingId === cred.credential_id;
+          const isBusy = busyId === cred.credential_id;
+          return (
+            <li
+              key={cred.credential_id}
+              className="rounded-2xl border border-ink-200/70 bg-surface-50 p-3 text-sm"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  {isEditing ? (
+                    <div className="flex items-center gap-2">
+                      <input
+                        type="text"
+                        value={draftLabel}
+                        onChange={(e) => setDraftLabel(e.target.value)}
+                        maxLength={64}
+                        className="w-full rounded-lg border border-ink-200 bg-white px-2 py-1 text-xs"
+                        placeholder="Device name"
+                      />
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => handleRename(cred.credential_id)}
+                        className="text-xs font-medium text-accent-600"
+                      >
+                        Save
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingId(null)}
+                        className="text-xs text-ink-400"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <p className="font-medium text-ink-900 truncate">
+                      {cred.device_label || "Passkey device"}
+                    </p>
+                  )}
+                  <p className="mt-0.5 text-[11px] text-ink-400">
+                    Added {new Date(cred.created_at).toLocaleDateString()}
+                    {cred.last_used_at
+                      ? ` · Last used ${new Date(cred.last_used_at).toLocaleDateString()}`
+                      : ""}
+                  </p>
+                </div>
+
+                {!isEditing && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => {
+                        setEditingId(cred.credential_id);
+                        setDraftLabel(cred.device_label || "");
+                      }}
+                      className="text-xs text-ink-500 hover:text-ink-900"
+                    >
+                      Rename
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy || !canRevoke}
+                      onClick={() => handleRevoke(cred.credential_id)}
+                      className="text-xs text-red-600 hover:text-red-700 disabled:opacity-40"
+                    >
+                      Revoke
+                    </button>
+                  </div>
+                )}
+              </div>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
   );
 }

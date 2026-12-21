@@ -67,6 +67,7 @@ export default async function ConfirmPage({
         }}
         hasPin={hasPin}
         hasPasskey={hasPasskey}
+        expiresAt={ctx.pending.expires_at}
         returnTo={returnTarget(ctx.user, ctx.pending.payload.origin)}
       />
     </ConfirmShell>

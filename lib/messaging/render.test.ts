@@ -8,7 +8,8 @@
  */
 import { renderResult } from "./render";
 import type { Provider } from "./providers";
-import { QUICK_CHOICES } from "@/lib/agent/menus";
+import { QUICK_CHOICES, WHATSAPP_SEND_METHOD_CHOICES } from "@/lib/agent/menus";
+import { buildMetaInteractiveButtonsPayload } from "@/lib/meta/client";
 
 interface Sent {
   kind: "text" | "choices" | "link";
@@ -160,6 +161,33 @@ async function main() {
     await renderResult({ provider, to: "x", result: { reply: "hi", choices: [] } });
     check("empty choices send plain text", sent.length === 1 && sent[0].kind === "text");
     check("empty choices add no list", sent[0]?.body === "hi");
+  }
+
+  // Meta interactive reply buttons for WhatsApp send method choices (<= 20 chars, <= 3 buttons).
+  {
+    const { provider, sent } = fake({});
+    await renderResult({
+      provider,
+      to: "x",
+      result: { reply: "How do you want to send?", choices: WHATSAPP_SEND_METHOD_CHOICES },
+    });
+    check("WHATSAPP_SEND_METHOD_CHOICES uses widget", sent.length === 1 && sent[0].kind === "choices");
+
+    const payload = buildMetaInteractiveButtonsPayload("How do you want to send?", WHATSAPP_SEND_METHOD_CHOICES);
+    check("Meta button payload built for WHATSAPP_SEND_METHOD_CHOICES", payload !== null);
+
+    const tooLong = buildMetaInteractiveButtonsPayload("pick", [
+      { id: "x", title: "This title is over twenty chars" },
+    ]);
+    check("Meta button payload rejects >20 char title", tooLong === null);
+
+    const tooMany = buildMetaInteractiveButtonsPayload("pick", [
+      { id: "1", title: "One" },
+      { id: "2", title: "Two" },
+      { id: "3", title: "Three" },
+      { id: "4", title: "Four" },
+    ]);
+    check("Meta button payload rejects >3 buttons", tooMany === null);
   }
 
   const total = passed + failures.length;

@@ -7,6 +7,7 @@ const SHOULD: string[] = [
   // Tier 0 shorthands and taps.
   "balance", "BALANCE", "  address  ", "history", "help", "cancel",
   "/balance", "Check balance",
+  "/muxed", "muxed", "show my muxed deposit address",
   // The same intents buried in a sentence — anchored fast-path misses these.
   "what's my balance?", "abeg send me my balance",
   "actually, can I see my wallet address",
