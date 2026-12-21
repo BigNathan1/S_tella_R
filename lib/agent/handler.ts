@@ -35,7 +35,12 @@ import { checkSendLimits, formatLimitFailure } from "@/lib/sends/limits";
 import { isResetRequest } from "@/lib/agent/detect-reset-request";
 import { isFreezeRequest } from "@/lib/agent/detect-freeze-request";
 import { isUnfreezeRequest } from "@/lib/agent/detect-unfreeze-request";
-import { gateSpend, gateWalletReady, isFrozen } from "@/lib/users/wallet-gate";
+import {
+  gateSpend,
+  gateWalletReady,
+  isFrozen,
+  walletGateRemediation,
+} from "@/lib/users/wallet-gate";
 import { freezeAccount } from "@/lib/users/freeze";
 import { cancelHeldSend, listHoldingForUser } from "@/lib/held_sends/repository";
 import { factorCount, factorsPredating } from "@/lib/auth/factors";
@@ -1050,10 +1055,7 @@ async function advanceSendFlow({
   const gate = gateSpend(user);
   if (!gate.ok) {
     if (pendingId) await deletePending(pendingId);
-    if (gate.reason === "frozen") return frozenReply(firstName(user));
-    return {
-      reply: "Your wallet isn't ready yet. Once it's set up you'll be able to send.",
-    };
+    return { reply: walletGateRemediation(gate.reason, firstName(user)) };
   }
 
   // A seeded amount comes from the decoder and is only as good as the decoder.
@@ -1375,11 +1377,7 @@ async function startSendFlow({
 
   const gate = gateSpend(user);
   if (!gate.ok) {
-    if (gate.reason === "frozen") return frozenReply(firstName(user));
-    return {
-      reply:
-        "Your wallet isn't ready yet. Once it's set up you'll be able to send.",
-    };
+    return { reply: walletGateRemediation(gate.reason, firstName(user)) };
   }
 
   let recipientAddress: string;
@@ -1594,15 +1592,7 @@ function buildUnfreezeUrl(token: string): string {
  * three times rather than three different things.
  */
 function frozenReply(name: string): HandlerResult {
-  return {
-    reply: [
-      `Your account is frozen, ${name}, so I can't send anything.`,
-      "",
-      "Nothing has left your wallet. You can still check your balance and receive money.",
-      "",
-      "Reply *unfreeze* when you want it lifted and I'll walk you through it.",
-    ].join("\n"),
-  };
+  return { reply: walletGateRemediation("frozen", name) };
 }
 
 /**

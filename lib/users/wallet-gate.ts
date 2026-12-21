@@ -37,6 +37,33 @@ export type WalletGate =
   | { ok: false; reason: WalletGateFailure };
 
 /**
+ * What to tell a user whose spend was refused, and what to do about it.
+ *
+ * There is no separate "missing trustline" reason: provisioning only marks a
+ * wallet active once its USDC trustline exists (lib/wallet/provision.ts), so
+ * a wallet without one is still "provisioning" or "not_provisioned".
+ */
+export function walletGateRemediation(
+  reason: WalletGateFailure,
+  name: string,
+): string {
+  switch (reason) {
+    case "frozen":
+      return [
+        `Your account is frozen, ${name}, so I can't send anything.`,
+        "",
+        "Nothing has left your wallet. You can still check your balance and receive money.",
+        "",
+        "Reply *unfreeze* when you want it lifted and I'll walk you through it.",
+      ].join("\n");
+    case "provisioning":
+      return `Your wallet is still being activated, ${name}. Give it a moment, then send again.`;
+    case "not_provisioned":
+      return `Your wallet isn't set up yet, ${name}. Reply *balance* and I'll retry the setup, then send again.`;
+  }
+}
+
+/**
  * Shared shape check, without any opinion about freezing.
  *
  * There is no external custody id on Stellar — the account IS the address —
