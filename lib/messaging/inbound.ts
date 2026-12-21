@@ -3,6 +3,7 @@ import { handleIncomingMessage, type HandlerResult } from "@/lib/agent/handler";
 import { findOrCreateUser, findOrCreateTelegramUser, findUserById } from "@/lib/users/repository";
 import { findChannel } from "./channels";
 import { claimMessage, releaseMessage, type MessageProvider } from "./processed-messages";
+import { checkInboundRateLimit } from "./webhook-rate-limit";
 import { providerFor, type Provider } from "./providers";
 import { renderResult } from "./render";
 import { provisionWalletForUser } from "@/lib/wallet/provision";
@@ -55,7 +56,16 @@ const FALLBACK_MESSAGE =
  * is what makes it so.
  */
 export async function handleInbound(message: InboundMessage): Promise<void> {
-  const { provider: providerId, messageId } = message;
+  const { provider: providerId, messageId, externalId } = message;
+
+  const rate = checkInboundRateLimit(providerId, externalId);
+  if (!rate.allowed) {
+    console.warn("[inbound] rate-limited burst ignored", {
+      provider: providerId,
+      retryAfterMs: rate.retryAfterMs,
+    });
+    return;
+  }
 
   const claimed = await claimMessage({ provider: providerId, messageId });
   if (!claimed) {
