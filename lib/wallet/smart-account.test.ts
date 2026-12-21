@@ -4,7 +4,9 @@
  */
 
 import {
+  buildCap51AuthChallenge,
   derToCompactP256Signature,
+  derToCompactSecp256r1,
   extractUncompressedP256PublicKey,
   isOzRelayerConfigured,
   submitViaOzRelayer,
@@ -139,6 +141,23 @@ async function run() {
         bytesToHex(valid) === UNCOMPRESSED_P256_G_HEX &&
         throws(() => extractUncompressedP256PublicKey(bad))
       );
+    });
+
+    await check("builds CAP-51 WebAuthn base64url challenge from Soroban preimage", () => {
+      const payload = buildCap51AuthChallenge({
+        smartAccountId: "CAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAD2KM",
+        networkPassphrase: "Test SDF Network ; September 2015",
+        authEntryPreimageXdr: Buffer.from("soroban-auth-preimage").toString("base64"),
+        signatureExpirationLedger: 500_000,
+      });
+      return payload.challengeBase64Url.length > 0 && payload.signatureExpirationLedger === 500_000;
+    });
+
+    await check("converts ASN.1 DER P-256 signature to 64-byte compact low-S format", () => {
+      // Minimal valid DER sequence: 0x30 0x06 0x02 0x01 0x05 0x02 0x01 0x07
+      const der = new Uint8Array([0x30, 0x06, 0x02, 0x01, 0x05, 0x02, 0x01, 0x07]);
+      const compact = derToCompactSecp256r1(der);
+      return compact.length === 64 && compact[31] === 5 && compact[63] === 7;
     });
   } finally {
     if (savedUrl === undefined) delete process.env.OZ_RELAYER_URL;

@@ -69,3 +69,11 @@ flowchart LR
 2. **Non-Custodial Passkey Smart Accounts:** Migrate from server-encrypted Ed25519 keys (`STELLAR_WALLET_MASTER_KEY_V1`) to `smart-account-kit` (OpenZeppelin context rules + `secp256r1` passkeys) + **OpenZeppelin Relayer** for gasless USDC SAC transfers and sponsored reserves.
 3. **RPC Event Indexing:** Replace the Horizon SSE worker with Stellar RPC `getEvents` (or Mercury/Zephyr) scoped to the `tella-policy` contract ID.
 4. **Static Analysis & Mainnet Cutover:** Run `cargo scout-audit` + OpenZeppelin Security Detectors + `proptest` invariants, deploy `tella-policy` to Stellar Mainnet, commit `.deployments/mainnet.json`, and launch on a dedicated Stellar production domain.
+
+## CAP-51 Passkey Smart Accounts & OpenZeppelin Relayer
+
+Tella's non-custodial smart-account adapter (`lib/wallet/smart-account.ts`) pairs **CAP-51 `secp256r1` WebAuthn passkeys** with **OpenZeppelin Relayer** (`@openzeppelin/relayer-plugin-channels`, never deprecated Launchtube):
+
+1. `buildCap51AuthChallenge()` encodes a Soroban authorization preimage into a WebAuthn `base64url` challenge so the browser passkey signs a real on-chain authorization entry.
+2. `derToCompactSecp256r1()` normalizes the browser's ASN.1 DER P-256 signature into the low-S 64-byte `(r || s)` format required by Stellar's `secp256r1_verify` host function.
+3. `submitViaOzRelayer()` submits the signed XDR / Soroban host function + auth entries to `OZ_RELAYER_URL/api/v1/relayers/stellar/transactions` for gasless fee-sponsored execution.
