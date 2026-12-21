@@ -9,27 +9,41 @@
  * movement on a third-party API being up.
  */
 
-const PRIMARY_URL =
+export const PRIMARY_URL =
   "https://cdn.jsdelivr.net/npm/@fawazahmed0/currency-api@1/latest/currencies/usd/ngn.json";
-const FALLBACK_URL =
+export const FALLBACK_URL =
   "https://latest.currency-api.pages.dev/v1/currencies/usd/ngn.json";
-const FALLBACK_RATE = 1600;
-const CACHE_TTL_MS = 60 * 60 * 1000;
+export const FALLBACK_RATE = 1600;
+export const CACHE_TTL_MS = 60 * 60 * 1000;
 
 let cached: { rate: number; fetchedAt: number } | null = null;
+
+export function resetUsdToNgnRateCache(): void {
+  cached = null;
+}
 
 export async function getUsdToNgnRate(): Promise<number> {
   if (cached && Date.now() - cached.fetchedAt < CACHE_TTL_MS) {
     return cached.rate;
   }
 
-  const rate =
-    (await fetchRate(PRIMARY_URL)) ??
-    (await fetchRate(FALLBACK_URL)) ??
-    FALLBACK_RATE;
+  const fetched =
+    (await fetchRate(PRIMARY_URL)) ?? (await fetchRate(FALLBACK_URL));
 
-  cached = { rate, fetchedAt: Date.now() };
-  return rate;
+  if (fetched !== null) {
+    cached = { rate: fetched, fetchedAt: Date.now() };
+    return fetched;
+  }
+
+  // Prefer the last known live rate over the hardcoded fallback when both
+  // upstream mirrors fail after cache expiry. Leave fetchedAt unchanged so the
+  // next call retries upstream once connectivity recovers.
+  if (cached) {
+    return cached.rate;
+  }
+
+  cached = { rate: FALLBACK_RATE, fetchedAt: Date.now() };
+  return FALLBACK_RATE;
 }
 
 async function fetchRate(url: string): Promise<number | null> {
@@ -38,7 +52,9 @@ async function fetchRate(url: string): Promise<number | null> {
     if (!res.ok) return null;
     const data = (await res.json()) as { ngn?: unknown };
     const rate = data.ngn;
-    return typeof rate === "number" && rate > 0 ? rate : null;
+    return typeof rate === "number" && Number.isFinite(rate) && rate > 0
+      ? rate
+      : null;
   } catch (err) {
     console.warn("[fx] rate fetch failed", { url, err });
     return null;
