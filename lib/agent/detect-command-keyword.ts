@@ -34,6 +34,17 @@ import { fastPathDecode } from "@/lib/agent/fast-path";
 const COMMAND_WORDS =
   /\b(balance|bal|send|transfer|address|muxed|wallet|receive|history|transactions?|contacts?|beneficiar(?:y|ies)|faucet|testnet|fund|help|menu|pin|freeze)\b/i;
 
+/**
+ * The /status request, matched as a whole message only. "status" inside a
+ * sentence usually means a transfer's status, which this does not answer.
+ */
+const STATUS_REQUEST =
+  /^\/?(?:(?:my|account|wallet) )?status(?:@\w+)?[?.!]*$/i;
+
+export function isStatusRequest(text: string): boolean {
+  return STATUS_REQUEST.test(text.trim());
+}
+
 export function hasCommandKeyword(text: string): boolean {
   const trimmed = text.trim();
   if (!trimmed) return false;
@@ -42,6 +53,7 @@ export function hasCommandKeyword(text: string): boolean {
   // and the typed shorthands — anything tier 0 already resolves is by
   // definition a request rather than an answer.
   if (fastPathDecode(trimmed)) return true;
+  if (isStatusRequest(trimmed)) return true;
 
   return COMMAND_WORDS.test(trimmed);
 }

@@ -190,3 +190,53 @@ export const REPLIES = {
     "Use Circle's faucet page: https://faucet.circle.com\n\nSelect *Stellar Testnet* and drop in your wallet address (coming up next, tap and hold to copy).",
   ],
 } as const;
+
+/**
+ * Everything /status may show. Deliberately booleans and public identifiers
+ * only: passing the user row in would put PIN hashes, ciphertext and internal
+ * ids one template edit away from a chat message.
+ */
+export interface AccountStatus {
+  network: "PUBLIC" | "TESTNET";
+  telegramUsername: string | null;
+  walletStatus: "none" | "pending" | "active" | "failed";
+  address: string | null;
+  /** Null when Horizon could not be asked. */
+  trustline: boolean | null;
+  pinSet: boolean;
+  /** Null when the credential lookup failed. */
+  passkeyEnrolled: boolean | null;
+  frozen: boolean;
+}
+
+export function truncateAddress(address: string): string {
+  return `${address.slice(0, 6)}…${address.slice(-6)}`;
+}
+
+const WALLET_LABEL: Record<AccountStatus["walletStatus"], string> = {
+  none: "not set up",
+  pending: "activating",
+  active: "active",
+  failed: "setup failed",
+};
+
+function yesNoUnknown(value: boolean | null, yes: string, no: string): string {
+  if (value === null) return "couldn't check right now";
+  return value ? yes : no;
+}
+
+export function formatAccountStatus(status: AccountStatus): string {
+  return [
+    "*Account status*",
+    "",
+    `Network: ${status.network === "PUBLIC" ? "Stellar Mainnet" : "Stellar Testnet"}`,
+    // In backticks because usernames may contain "_" and "*".
+    `Telegram: ${status.telegramUsername ? `\`@${status.telegramUsername}\`` : "not linked"}`,
+    `Wallet: ${WALLET_LABEL[status.walletStatus]}`,
+    `Address: ${status.address ? `\`${truncateAddress(status.address)}\`` : "none yet"}`,
+    `USDC trustline: ${yesNoUnknown(status.trustline, "ready", "missing")}`,
+    `PIN: ${status.pinSet ? "set" : "not set"}`,
+    `Passkey: ${yesNoUnknown(status.passkeyEnrolled, "enrolled", "not enrolled")}`,
+    `Freeze: ${status.frozen ? "*FROZEN* (reply *unfreeze* to lift it)" : "not frozen"}`,
+  ].join("\n");
+}
