@@ -482,15 +482,11 @@ async function runHorizonStream(
         void forwardPayment(config, payment);
       },
       onerror: (event) => {
-<<<<<<< HEAD
+        healthState.horizonStreamState = "error";
         console.error("[stellar-stream-worker] stream error", {
           horizon: redactUrl(horizonUrl()),
           error: sanitizeRpcError(event),
         });
-=======
-        healthState.horizonStreamState = "error";
-        console.error("[stellar-stream-worker] stream error", event);
->>>>>>> pr/233
       },
     });
 
