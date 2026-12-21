@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import type { ReturnTarget } from "@/lib/messaging/return-link";
+import { ExpiredCard } from "./expired-card";
 import {
   startRegistration,
   startAuthentication,
@@ -77,16 +78,36 @@ export function ConfirmClient({
   summary,
   hasPin,
   hasPasskey,
+  expiresAt,
   returnTo,
 }: {
   token: string;
   summary: SendSummary;
   hasPin: boolean;
   hasPasskey: boolean;
+  expiresAt?: string;
   returnTo: ReturnTarget;
 }) {
   const [stage, setStage] = useState<Stage>({ kind: "choose" });
   const webauthnReady = useWebAuthnReady();
+  const [remainingSecs, setRemainingSecs] = useState<number | null>(() => {
+    if (!expiresAt) return null;
+    const ms = new Date(expiresAt).getTime() - Date.now();
+    return Number.isFinite(ms) ? Math.max(0, Math.ceil(ms / 1000)) : null;
+  });
+
+  useEffect(() => {
+    if (!expiresAt) return;
+    const targetMs = new Date(expiresAt).getTime();
+    if (!Number.isFinite(targetMs)) return;
+    const tick = () => {
+      const next = Math.max(0, Math.ceil((targetMs - Date.now()) / 1000));
+      setRemainingSecs(next);
+    };
+    tick();
+    const id = window.setInterval(tick, 1000);
+    return () => window.clearInterval(id);
+  }, [expiresAt]);
   // Synchronous re-entry guard so a fast double-tap can't kick off two
   // ceremonies (and two send attempts) before the UI swaps to "working".
   const busyRef = useRef(false);
@@ -178,6 +199,18 @@ export function ConfirmClient({
     }
   }
 
+  if (
+    remainingSecs === 0 &&
+    (stage.kind === "choose" || stage.kind === "pin")
+  ) {
+    return <ExpiredCard />;
+  }
+
+  const formattedCountdown =
+    remainingSecs !== null
+      ? `${Math.floor(remainingSecs / 60)}:${String(remainingSecs % 60).padStart(2, "0")}`
+      : null;
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 24, scale: 0.98 }}
@@ -187,9 +220,22 @@ export function ConfirmClient({
     >
       {/* Amount + recipient */}
       <div className="px-7 pt-8 pb-7">
-        <div className="flex items-center gap-2 text-[11px] font-medium uppercase tracking-[0.2em] text-ink-400">
-          <ShieldIcon className="h-3.5 w-3.5 text-accent-500" />
-          Confirm send
+        <div className="flex items-center justify-between gap-2 text-[11px] font-medium uppercase tracking-[0.2em] text-ink-400">
+          <div className="flex items-center gap-2">
+            <ShieldIcon className="h-3.5 w-3.5 text-accent-500" />
+            Confirm send
+          </div>
+          {formattedCountdown && (stage.kind === "choose" || stage.kind === "pin") && (
+            <span
+              className={`font-mono normal-case tracking-normal text-xs ${
+                remainingSecs !== null && remainingSecs <= 60
+                  ? "text-amber-600 font-semibold"
+                  : "text-ink-400"
+              }`}
+            >
+              Expires in {formattedCountdown}
+            </span>
+          )}
         </div>
 
         <motion.div

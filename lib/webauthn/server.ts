@@ -11,6 +11,10 @@ import {
 } from "@simplewebauthn/server";
 import { isoBase64URL } from "@simplewebauthn/server/helpers";
 import type { tellaUser } from "@/lib/supabase/types";
+import {
+  derToCompactP256Signature,
+  extractUncompressedP256PublicKey,
+} from "@/lib/wallet/smart-account";
 import { getRpConfig } from "./config";
 import { listCredentials, type StoredCredential } from "./repository";
 
@@ -120,6 +124,33 @@ export async function verifyAuthentication(
 /** Serialize a verified public key (Uint8Array) for text storage. */
 export function encodePublicKey(publicKey: Uint8Array<ArrayBuffer>): string {
   return isoBase64URL.fromBuffer(publicKey);
+}
+
+/**
+ * Extracts a 65-byte uncompressed (`0x04 || x || y`) secp256r1 public key for
+ * Stellar CAP-0051 smart-account verification from a stored base64url or raw
+ * COSE WebAuthn credential public key.
+ */
+export function decodeCap51PublicKey(
+  credentialPublicKey: string | Uint8Array,
+): Uint8Array {
+  const bytes =
+    typeof credentialPublicKey === "string"
+      ? isoBase64URL.toBuffer(credentialPublicKey)
+      : credentialPublicKey;
+  return extractUncompressedP256PublicKey(bytes);
+}
+
+/**
+ * Normalizes a WebAuthn assertion signature (base64url or raw ASN.1 DER bytes)
+ * into a 64-byte canonical low-S compact `(r || s)` signature for CAP-0051.
+ */
+export function decodeCap51Signature(
+  signature: string | Uint8Array,
+): Uint8Array {
+  const bytes =
+    typeof signature === "string" ? isoBase64URL.toBuffer(signature) : signature;
+  return derToCompactP256Signature(bytes);
 }
 
 /** A short human label for the enrolling device, from the User-Agent. */

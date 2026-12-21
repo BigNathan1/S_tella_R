@@ -7,6 +7,7 @@ import { freezeAccount } from "@/lib/users/freeze";
 import { isFrozen } from "@/lib/users/wallet-gate";
 import { recordAuthAttempt, formatRetryAfter } from "@/lib/auth/rate-limit";
 import { notifyUser } from "@/lib/messaging/notify";
+import { explorerTxUrl } from "@/lib/wallet/network";
 
 export const dynamic = "force-dynamic";
 
@@ -76,14 +77,24 @@ export async function POST(request: Request) {
   // because they weren't sure the first one worked should be reassured, not
   // corrected.
   if (isFrozen(user)) {
-    return NextResponse.json({ ok: true, alreadyFrozen: true, cancelledSends: 0 });
+    return NextResponse.json({
+      ok: true,
+      alreadyFrozen: true,
+      cancelledSends: 0,
+      frozenAt: user.frozen_at ?? new Date().toISOString(),
+      onchainTxHash: null,
+      explorerTxUrl: null,
+    });
   }
 
-  const { cancelledSends } = await freezeAccount({
+  const freezeResult = await freezeAccount({
     userId: user.id,
     source: "panic_code",
     reason: "panic code used on the web",
   });
+  const { cancelledSends } = freezeResult;
+  const onchainTxHash =
+    (freezeResult as { onchainTxHash?: string | null }).onchainTxHash ?? null;
 
   // Best-effort, and deliberately after the freeze rather than before it. If
   // the attacker still holds the phone they will see this, which is fine:
@@ -104,5 +115,12 @@ export async function POST(request: Request) {
     console.error("[panic] freeze notification failed", { userId: user.id, err });
   }
 
-  return NextResponse.json({ ok: true, alreadyFrozen: false, cancelledSends });
+  return NextResponse.json({
+    ok: true,
+    alreadyFrozen: false,
+    cancelledSends,
+    frozenAt: new Date().toISOString(),
+    onchainTxHash,
+    explorerTxUrl: onchainTxHash ? explorerTxUrl(onchainTxHash) : null,
+  });
 }

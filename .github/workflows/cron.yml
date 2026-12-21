@@ -17,6 +17,7 @@ on:
     - cron: "3,13,23,33,43,53 * * * *"
     - cron: "7,37 * * * *"
     - cron: "17 3 * * *"
+    - cron: "17 4 * * 0"
 
   workflow_dispatch:
     inputs:
@@ -29,6 +30,7 @@ on:
           - release-holds
           - retry-wallets
           - cleanup
+          - extend-ttl
 
 concurrency:
   group: tella-cron-${{ github.event.schedule || inputs.job }}
@@ -47,6 +49,7 @@ jobs:
             "3,13,23,33,43,53 * * * *") JOB=release-holds ;;
             "7,37 * * * *")             JOB=retry-wallets ;;
             "17 3 * * *")               JOB=cleanup ;;
+            "17 4 * * 0")               JOB=extend-ttl ;;
             *)                          JOB="${{ inputs.job }}" ;;
           esac
           echo "job=$JOB" >> "$GITHUB_OUTPUT"

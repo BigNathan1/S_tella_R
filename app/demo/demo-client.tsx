@@ -479,7 +479,168 @@ pnpm tella send --to ${handle.trim() || "@judge_demo"} --usdc 5 --dry-run`}
           </div>
         </section>
       </div>
+
+      <MuxedDecoderPanel suggestedAddress={result?.muxedDeposit.muxedAddress ?? ""} />
     </div>
+  );
+}
+
+const B32_ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+
+function crc16XmodemClient(data: Uint8Array): number {
+  let crc = 0x0000;
+  for (let i = 0; i < data.length; i += 1) {
+    crc ^= data[i] << 8;
+    for (let bit = 0; bit < 8; bit += 1) {
+      crc = (crc & 0x8000) !== 0 ? ((crc << 1) ^ 0x1021) & 0xffff : (crc << 1) & 0xffff;
+    }
+  }
+  return crc;
+}
+
+function base32EncodeClient(bytes: Uint8Array): string {
+  let out = "";
+  let buffer = 0;
+  let bitsLeft = 0;
+  for (let i = 0; i < bytes.length; i += 1) {
+    buffer = (buffer << 8) | bytes[i];
+    bitsLeft += 8;
+    while (bitsLeft >= 5) {
+      bitsLeft -= 5;
+      out += B32_ALPHABET[(buffer >>> bitsLeft) & 31];
+    }
+  }
+  if (bitsLeft > 0) {
+    out += B32_ALPHABET[(buffer << (5 - bitsLeft)) & 31];
+  }
+  return out;
+}
+
+function decodeMuxedAddressClient(
+  raw: string,
+): { ok: true; contractId: string; muxedId: string } | { ok: false; error: string } {
+  const clean = raw.trim().toUpperCase();
+  if (!clean) return { ok: false, error: "" };
+  if (!clean.startsWith("W")) {
+    return { ok: false, error: "CAP-0084 muxed contract addresses must start with 'W'." };
+  }
+  if (clean.length !== 69) {
+    return {
+      ok: false,
+      error: `Expected 69 characters for a CAP-0084 W... address (got ${clean.length}).`,
+    };
+  }
+  if (!/^[A-Z2-7]+$/.test(clean)) {
+    return { ok: false, error: "Address contains invalid Base32 characters." };
+  }
+
+  const bytes: number[] = [];
+  let buffer = 0;
+  let bitsLeft = 0;
+  for (let i = 0; i < clean.length; i += 1) {
+    buffer = (buffer << 5) | B32_ALPHABET.indexOf(clean[i]);
+    bitsLeft += 5;
+    if (bitsLeft >= 8) {
+      bitsLeft -= 8;
+      bytes.push((buffer >>> bitsLeft) & 0xff);
+    }
+  }
+  if (bytes.length !== 43 || bytes[0] !== (22 << 3)) {
+    return { ok: false, error: "Invalid CAP-0084 muxed contract version byte or length." };
+  }
+  const u8 = new Uint8Array(bytes);
+  const expectedCrc = crc16XmodemClient(u8.subarray(0, 41));
+  const actualCrc = u8[41] | (u8[42] << 8);
+  if (expectedCrc !== actualCrc) {
+    return { ok: false, error: "Invalid CRC16-XMODEM checksum — check for typos." };
+  }
+
+  const contractBytes = u8.subarray(1, 33);
+  const cBody = new Uint8Array(33);
+  cBody[0] = 2 << 3; // 'C' contract version byte
+  cBody.set(contractBytes, 1);
+  const cCrc = crc16XmodemClient(cBody);
+  const cFull = new Uint8Array(35);
+  cFull.set(cBody, 0);
+  cFull[33] = cCrc & 0xff;
+  cFull[34] = (cCrc >>> 8) & 0xff;
+  const contractId = base32EncodeClient(cFull);
+
+  let muxedId = BigInt(0);
+  for (let i = 33; i < 41; i += 1) {
+    muxedId = (muxedId << BigInt(8)) | BigInt(u8[i]);
+  }
+
+  return { ok: true, contractId, muxedId: muxedId.toString() };
+}
+
+function MuxedDecoderPanel({ suggestedAddress }: { suggestedAddress: string }) {
+  const [input, setInput] = useState("");
+  const decoded = decodeMuxedAddressClient(input);
+
+  return (
+    <section className="mt-6 rounded-3xl border border-ink-900/10 bg-white/90 p-6 shadow-xs">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <h2 className="text-base font-semibold text-ink-900">
+            Decode W... Address (CAP-0084 Inspector)
+          </h2>
+          <p className="mt-0.5 text-xs text-ink-600">
+            Paste any 69-char Protocol 30 muxed contract address to inspect its
+            underlying router contract ID (<code>C...</code>) and 64-bit{" "}
+            <code>muxed_id</code>.
+          </p>
+        </div>
+        {suggestedAddress && (
+          <button
+            type="button"
+            onClick={() => setInput(suggestedAddress)}
+            className="rounded-lg border border-blue-600/20 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+          >
+            Inspect generated W...
+          </button>
+        )}
+      </div>
+
+      <input
+        type="text"
+        value={input}
+        onChange={(e) => setInput(e.target.value)}
+        placeholder="W..."
+        spellCheck={false}
+        className="mt-3 w-full rounded-xl border border-ink-900/15 bg-surface-50 px-3.5 py-2.5 font-mono text-xs text-ink-900"
+      />
+
+      {!decoded.ok && decoded.error && (
+        <p className="mt-2 text-xs font-medium text-red-600">{decoded.error}</p>
+      )}
+
+      {decoded.ok && (
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <div className="rounded-2xl border border-emerald-600/20 bg-emerald-50/50 p-3.5 text-xs">
+            <p className="font-semibold uppercase tracking-wider text-emerald-900">
+              Router Contract ID (C...)
+            </p>
+            <a
+              href={`https://stellar.expert/explorer/testnet/contract/${decoded.contractId}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="mt-1.5 block break-all font-mono font-semibold text-blue-700 hover:underline"
+            >
+              {decoded.contractId} ↗
+            </a>
+          </div>
+          <div className="rounded-2xl border border-ink-900/10 bg-surface-50 p-3.5 text-xs">
+            <p className="font-semibold uppercase tracking-wider text-ink-600">
+              64-bit muxed_id (u64)
+            </p>
+            <p className="mt-1.5 font-mono text-sm font-semibold text-ink-900">
+              {decoded.muxedId}
+            </p>
+          </div>
+        </div>
+      )}
+    </section>
   );
 }
 

@@ -3,6 +3,7 @@ import { cookies } from "next/headers";
 import { ADMIN_COOKIE_NAME, readAdminCookie } from "@/lib/admin/session";
 import { loadContractStatus } from "@/lib/admin/contract-status";
 import { loadDashboard } from "@/lib/analytics/queries";
+import { getSponsorXlmStatus } from "@/lib/wallet/sponsor-status";
 
 export const dynamic = "force-dynamic";
 
@@ -23,8 +24,11 @@ export async function GET() {
   }
 
   try {
-    const dashboard = await loadDashboard();
-    return NextResponse.json({ ...dashboard, network: loadContractStatus() });
+    const [dashboard, sponsor] = await Promise.all([
+      loadDashboard(),
+      getSponsorXlmStatus(),
+    ]);
+    return NextResponse.json({ ...dashboard, sponsor, network: loadContractStatus() });
   } catch (err) {
     console.error("[admin] stats failed", err);
     return NextResponse.json({ error: "Couldn't load stats" }, { status: 500 });
