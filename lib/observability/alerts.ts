@@ -31,7 +31,8 @@ export type AlertKind =
   // A setting that is present, syntactically fine, and wrong in a way only
   // the running system can see — so it cannot be caught at deploy time and
   // will otherwise present as users being told they have no money.
-  | "config_invalid";
+  | "config_invalid"
+  | "oz_monitor_policy_event";
 
 interface AlertPayload {
   kind: AlertKind;
