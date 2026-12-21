@@ -11,12 +11,25 @@
 
 app = "s-tella-r"
 primary_region = "iad"
+kill_signal = "SIGTERM"
+kill_timeout = "10s"
 
 [build]
   dockerfile = "Dockerfile.worker"
 
 [processes]
   app = "npx tsx workers/stellar-stream-worker.ts"
+
+[checks]
+  [checks.healthz]
+    type = "http"
+    port = 8080
+    method = "get"
+    path = "/healthz"
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "30s"
+    processes = ["app"]
 
 [[vm]]
   memory = "256mb"
