@@ -337,3 +337,50 @@ export function formatLimitFailure(failure: LimitFailure): string {
 function trim(n: number): string {
   return Number.isInteger(n) ? String(n) : n.toFixed(2).replace(/\.?0+$/, "");
 }
+
+/**
+ * Formats a user-facing `/limits` summary in 2-decimal USDC without exposing
+ * internal database IDs or raw error stacks.
+ */
+export async function formatUserLimitsSummary(
+  userId: string,
+  name: string,
+): Promise<string> {
+  const maxSingleEnv = Number(process.env.TELLA_MAX_SEND_USDC || "0");
+  const dailyCapEnv = Number(process.env.TELLA_DAILY_SEND_LIMIT_USDC || "0");
+  const holdThresholdEnv = Number(process.env.TELLA_HOLD_THRESHOLD_USDC || "200");
+
+  let spent24h = 0;
+  try {
+    spent24h = await sumSentUsdcSince(userId, 24);
+  } catch {
+    spent24h = 0;
+  }
+
+  const singleText =
+    Number.isFinite(maxSingleEnv) && maxSingleEnv > 0
+      ? `${maxSingleEnv.toFixed(2)} USDC`
+      : "No cap";
+  const dailyText =
+    Number.isFinite(dailyCapEnv) && dailyCapEnv > 0
+      ? `${dailyCapEnv.toFixed(2)} USDC`
+      : "No cap";
+  const remainingText =
+    Number.isFinite(dailyCapEnv) && dailyCapEnv > 0
+      ? `${Math.max(0, dailyCapEnv - spent24h).toFixed(2)} USDC`
+      : "Unlimited";
+  const holdText =
+    Number.isFinite(holdThresholdEnv) && holdThresholdEnv > 0
+      ? `${holdThresholdEnv.toFixed(2)} USDC (24h timelock)`
+      : "Disabled";
+
+  return [
+    `*Your Spending Limits (${name})*`,
+    "",
+    `• Single-send ceiling: *${singleText}*`,
+    `• 24h daily cap: *${dailyText}*`,
+    `• Sent in last 24h: *${spent24h.toFixed(2)} USDC*`,
+    `• Remaining 24h allowance: *${remainingText}* (rolling 24h window)`,
+    `• Large-send hold threshold: *${holdText}*`,
+  ].join("\n");
+}

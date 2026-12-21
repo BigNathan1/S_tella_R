@@ -71,6 +71,7 @@ import {
   formatActivityJson,
 } from "@/lib/transactions/export-statement";
 import { sendTelegramDocument } from "@/lib/telegram/client";
+import { formatUserLimitsSummary } from "@/lib/sends/limits";
 import { checkConfidence, sanitizeModelReply } from "@/lib/agent/confidence";
 import { nextQuestionFor } from "@/lib/sendam-ai/flows";
 import { REPLIES, pickReply, formatAccountStatus } from "@/lib/agent/replies";
@@ -966,6 +967,12 @@ async function handleOnboardedUser({
         linkUrl,
       ].join("\n"),
     };
+  }
+
+  // `/limits` command: show single-send ceiling, hold threshold, and remaining 24h allowance.
+  if (stripCommandPrefix(trimmed).toLowerCase() === "limits") {
+    const summary = await formatUserLimitsSummary(user.id, name);
+    return { reply: summary };
   }
   // Tier 0. Taps on our own buttons and the handful of unambiguous typed
   // commands never leave this server: no latency, no cost, and no dependency
