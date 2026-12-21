@@ -1,4 +1,10 @@
 import { getSupabaseAdmin } from "@/lib/supabase/admin";
+import {
+  DEFAULT_SERIES_RANGE,
+  fillDailySeries,
+  type SeriesPoint,
+  type SeriesRange,
+} from "@/lib/analytics/series";
 
 /**
  * Read-only aggregates for the admin dashboard.
@@ -68,6 +74,9 @@ export interface DashboardData {
   daily: DayPoint[];
   channels: ChannelSlice[];
   security: SecurityPosture;
+  /** Growth series for the selected window (7 or 30 days), oldest first. */
+  series: SeriesPoint[];
+  seriesRange: SeriesRange;
   generatedAt: string;
 }
 
@@ -84,10 +93,12 @@ function num(v: unknown): number {
  * than the round trips — and a failure names the section that broke instead
  * of collapsing the whole page.
  */
-export async function loadDashboard(): Promise<DashboardData> {
+export async function loadDashboard(
+  seriesRange: SeriesRange = DEFAULT_SERIES_RANGE,
+): Promise<DashboardData> {
   const supabase = getSupabaseAdmin();
 
-  const [users, transactions, senders, channels, security, daily] =
+  const [users, transactions, senders, channels, security, daily, series] =
     await Promise.all([
       supabase.rpc("tella_admin_user_counts"),
       supabase.rpc("tella_admin_transaction_totals"),
@@ -95,6 +106,7 @@ export async function loadDashboard(): Promise<DashboardData> {
       supabase.rpc("tella_admin_channel_mix"),
       supabase.rpc("tella_admin_security_posture"),
       supabase.rpc("tella_admin_daily_activity"),
+      supabase.rpc("tella_admin_daily_series", { p_days: seriesRange }),
     ]);
 
   for (const [name, res] of Object.entries({
@@ -104,6 +116,7 @@ export async function loadDashboard(): Promise<DashboardData> {
     channels,
     security,
     daily,
+    series,
   })) {
     if (res.error) throw new Error(`analytics ${name} failed: ${res.error.message}`);
   }
@@ -157,8 +170,28 @@ export async function loadDashboard(): Promise<DashboardData> {
       noFactor: num(sec.no_factor),
       frozen: num(sec.frozen),
     },
+    series: toSeries(series.data, seriesRange),
+    seriesRange,
     generatedAt: new Date().toISOString(),
   };
+}
+
+/**
+ * Rows from tella_admin_daily_series → a gap-free window. The window ends on
+ * the last day Postgres returned (its current_date), so the TypeScript side
+ * never disagrees with the database about what "today" is.
+ */
+function toSeries(data: unknown, range: SeriesRange): SeriesPoint[] {
+  const rows = ((data as Record<string, unknown>[]) ?? []).map((r) => ({
+    day: String(r.day).slice(0, 10),
+    sentCount: num(r.sent_count),
+    sentUsdc: num(r.sent_usdc),
+    newWallets: num(r.new_wallets),
+    telegramNew: num(r.telegram_new),
+    whatsappNew: num(r.whatsapp_new),
+  }));
+  const endDay = rows.at(-1)?.day ?? new Date().toISOString().slice(0, 10);
+  return fillDailySeries(rows, range, endDay);
 }
 
 function buildFunnel(stages: [string, number][]): FunnelStage[] {
