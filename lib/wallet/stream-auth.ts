@@ -12,7 +12,7 @@ import crypto from "node:crypto";
  */
 export function isAuthorizedStreamWorker(request: Request): boolean {
   const secret = process.env.STELLAR_STREAM_WORKER_SECRET;
-  if (!secret) {
+  if (!secret || !secret.trim()) {
     console.error("[stellar-stream] STELLAR_STREAM_WORKER_SECRET is not set — refusing");
     return false;
   }
