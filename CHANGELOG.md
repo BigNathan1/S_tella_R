@@ -15,6 +15,8 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   set up, and what to do about it.
 - `/status` chat command: network, linked Telegram username, truncated
   address, USDC trustline, PIN/Passkey enrollment and freeze state.
+- CAP-71 delegated-policy builder preview on `/demo`, showing the exact
+  `authorize_delegate` arguments and XDR without signing or submitting.
 - Self-custodial Stellar wallets: a Stellar keypair per user, generated
   server-side and envelope-encrypted at rest (`lib/wallet/secret-envelope.ts`,
   AES-256-GCM). Wallet provisioning funds the account via Friendbot and

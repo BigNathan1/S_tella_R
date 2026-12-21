@@ -17,6 +17,7 @@ import {
 } from "@/lib/wallet/network";
 import { getStellarRpc } from "@/lib/wallet/rpc";
 import { decryptSecretKey } from "@/lib/wallet/secret-envelope";
+import { usdcToStroops } from "@/lib/wallet/delegate-policy";
 import testnetManifest from "@/.deployments/testnet.json";
 import mainnetManifest from "@/.deployments/mainnet.json";
 
@@ -31,6 +32,12 @@ import mainnetManifest from "@/.deployments/mainnet.json";
  * so callers can degrade gracefully to off-chain checks without ever faking an
  * on-chain invocation.
  */
+
+export {
+  buildDelegatePreview,
+  usdcToStroops,
+  MAX_ALLOWED_RECIPIENTS,
+} from "@/lib/wallet/delegate-policy";
 
 export interface DeploymentManifest {
   network: "TESTNET" | "PUBLIC";
@@ -84,17 +91,6 @@ export function isPolicyContractExecutionEnabled(): boolean {
     process.env.STELLAR_USE_POLICY_CONTRACT === "true" &&
     getPolicyContractId() !== null
   );
-}
-
-/** Converts a decimal USDC amount string (up to 7 decimals) into i128 stroops. */
-export function usdcToStroops(amount: string): bigint {
-  const trimmed = amount.trim();
-  if (!/^\d+(?:\.\d{1,7})?$/.test(trimmed)) {
-    throw new Error(`Invalid USDC amount for Stellar 7-decimal stroops: "${amount}"`);
-  }
-  const [whole, frac = ""] = trimmed.split(".");
-  const padded = frac.padEnd(7, "0");
-  return BigInt(whole) * BigInt(10_000_000) + BigInt(padded);
 }
 
 async function submitPolicyContractCall({
