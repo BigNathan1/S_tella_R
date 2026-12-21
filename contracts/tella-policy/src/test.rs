@@ -660,6 +660,35 @@ fn rolling_24h_window_boundary_at_86399_vs_86400_for_owner_and_delegate() {
     assert_eq!(del_window.window_start, del_start + 86_400);
 }
 
+#[test]
+fn set_policy_enforces_max_hold_duration_without_state_mutation() {
+    let (env, _, owner, _, _, _, _, contract_id) = setup_env();
+    let client = TellaPolicyContractClient::new(&env, &contract_id);
+
+    let max_duration = 7 * 86_400u64;
+
+    // Accepting exactly MAX_HOLD_DURATION_SECS (7 days) succeeds
+    client.set_policy(&owner, &100_000_000, &500_000_000, &50_000_000, &max_duration, &None);
+    let saved = client.get_policy(&owner);
+    assert_eq!(saved.hold_duration_secs, max_duration);
+    assert_eq!(saved.max_single, 100_000_000);
+
+    // Rejecting MAX_HOLD_DURATION_SECS + 1 returns InvalidPolicy with zero state mutation
+    assert_eq!(
+        client.try_set_policy(
+            &owner,
+            &999_000_000,
+            &999_000_000,
+            &999_000_000,
+            &(max_duration + 1),
+            &None,
+        ),
+        Err(Ok(Error::InvalidPolicy))
+    );
+    let after = client.get_policy(&owner);
+    assert_eq!(after, saved);
+}
+
 mod prop_invariants {
     use super::*;
     use proptest::prelude::*;
