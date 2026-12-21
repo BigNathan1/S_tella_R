@@ -8,8 +8,12 @@
  */
 import { renderResult } from "./render";
 import type { Provider } from "./providers";
-import { QUICK_CHOICES, WHATSAPP_SEND_METHOD_CHOICES } from "@/lib/agent/menus";
-import { buildMetaInteractiveButtonsPayload } from "@/lib/meta/client";
+import { MENU_CHOICES, QUICK_CHOICES, WHATSAPP_SEND_METHOD_CHOICES } from "@/lib/agent/menus";
+import {
+  buildMetaInteractiveButtonsPayload,
+  buildMetaInteractiveListPayload,
+  selectMetaInteractiveWidget,
+} from "@/lib/meta/client";
 
 interface Sent {
   kind: "text" | "choices" | "link";
@@ -188,6 +192,14 @@ async function main() {
       { id: "4", title: "Four" },
     ]);
     check("Meta button payload rejects >3 buttons", tooMany === null);
+  }
+
+  // Meta interactive widget selection: 1-3 -> button, 4+ -> list.
+  {
+    check("1-3 choices select Meta reply buttons", selectMetaInteractiveWidget(QUICK_CHOICES) === "button");
+    check("4+ choices select Meta interactive list", selectMetaInteractiveWidget(MENU_CHOICES) === "list");
+    const listPayload = buildMetaInteractiveListPayload("Pick a contact", MENU_CHOICES);
+    check("buildMetaInteractiveListPayload builds interactive.type = list", listPayload !== null);
   }
 
   const total = passed + failures.length;
