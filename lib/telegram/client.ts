@@ -244,3 +244,33 @@ export function verifyTelegramSecret(headerValue: string | null): boolean {
 
   return timingSafeEqual(a, b);
 }
+
+export interface TelegramInlineQueryResultArticle {
+  type: "article";
+  id: string;
+  title: string;
+  description?: string;
+  input_message_content: {
+    message_text: string;
+    parse_mode?: "HTML";
+  };
+  reply_markup?: {
+    inline_keyboard: Array<Array<{ text: string; url: string }>>;
+  };
+}
+
+export async function answerTelegramInlineQuery(
+  inlineQueryId: string,
+  results: TelegramInlineQueryResultArticle[],
+): Promise<void> {
+  try {
+    await callTelegram("answerInlineQuery", {
+      inline_query_id: inlineQueryId,
+      results,
+      cache_time: 5,
+      is_personal: true,
+    });
+  } catch (err) {
+    console.error("[telegram] answerInlineQuery failed", { inlineQueryId, err });
+  }
+}
