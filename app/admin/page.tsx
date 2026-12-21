@@ -4,6 +4,7 @@ import { ADMIN_COOKIE_NAME, readAdminCookie } from "@/lib/admin/session";
 import { loadContractStatus } from "@/lib/admin/contract-status";
 import { loadDashboard } from "@/lib/analytics/queries";
 import { parseSeriesRange } from "@/lib/analytics/series";
+import { getSponsorXlmStatus } from "@/lib/wallet/sponsor-status";
 import { Dashboard } from "./dashboard";
 
 export const dynamic = "force-dynamic";
@@ -44,9 +45,17 @@ export default async function AdminPage({
   }
 
   const range = parseSeriesRange((await searchParams).range);
-  const [data, network] = await Promise.all([
+  const [data, sponsor, network] = await Promise.all([
     loadDashboard(range),
+    getSponsorXlmStatus(),
     loadContractStatus(),
   ]);
-  return <Dashboard data={data} network={network} email={identity.email} />;
+  return (
+    <Dashboard
+      data={data}
+      sponsor={sponsor}
+      network={network}
+      email={identity.email}
+    />
+  );
 }

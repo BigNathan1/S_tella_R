@@ -106,7 +106,35 @@ export async function sendWhatsAppImage({
  */
 /** Meta's caps on the text a tappable option may carry. */
 const BUTTON_TITLE_MAX = 20;
+const BUTTON_COUNT_MAX = 3;
 const LIST_TITLE_MAX = 24;
+
+/**
+ * Builds a Meta WhatsApp Cloud API interactive reply-buttons payload.
+ * Returns null if choices exceed Meta's max-3 buttons or 20-char title limit.
+ */
+export function buildMetaInteractiveButtonsPayload(
+  body: string,
+  choices: Choice[],
+): Record<string, unknown> | null {
+  if (choices.length === 0 || choices.length > BUTTON_COUNT_MAX) return null;
+  if (choices.some((c) => c.title.length === 0 || c.title.length > BUTTON_TITLE_MAX)) {
+    return null;
+  }
+  return {
+    type: "interactive",
+    interactive: {
+      type: "button",
+      body: { text: body },
+      action: {
+        buttons: choices.map((c) => ({
+          type: "reply",
+          reply: { id: c.id, title: c.title },
+        })),
+      },
+    },
+  };
+}
 
 export async function sendWhatsAppButtons({
   to,

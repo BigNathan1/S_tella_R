@@ -4,6 +4,7 @@ import { ADMIN_COOKIE_NAME, readAdminCookie } from "@/lib/admin/session";
 import { loadContractStatus } from "@/lib/admin/contract-status";
 import { loadDashboard } from "@/lib/analytics/queries";
 import { parseSeriesRange } from "@/lib/analytics/series";
+import { getSponsorXlmStatus } from "@/lib/wallet/sponsor-status";
 
 export const dynamic = "force-dynamic";
 
@@ -30,11 +31,12 @@ export async function GET(request: NextRequest) {
   const range = parseSeriesRange(request.nextUrl.searchParams.get("range"));
 
   try {
-    const [dashboard, network] = await Promise.all([
+    const [dashboard, sponsor, network] = await Promise.all([
       loadDashboard(range),
+      getSponsorXlmStatus(),
       loadContractStatus(),
     ]);
-    return NextResponse.json({ ...dashboard, network });
+    return NextResponse.json({ ...dashboard, sponsor, network });
   } catch (err) {
     console.error("[admin] stats failed", err);
     return NextResponse.json({ error: "Couldn't load stats" }, { status: 500 });

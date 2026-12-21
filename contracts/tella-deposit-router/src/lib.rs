@@ -24,7 +24,7 @@
 
 use soroban_sdk::{
     contract, contracterror, contractevent, contractimpl, contractmeta, contracttype, token,
-    Address, BytesN, Env, MuxedAddress,
+    Address, BytesN, Env, MuxedAddress, Vec,
 };
 
 contractmeta!(key = "source_repo", val = "github:tella-cash/S_tella_R");
@@ -215,6 +215,38 @@ impl TellaDepositRouter {
             recipient,
         }
         .publish(&env);
+        Ok(())
+    }
+
+    /// Registers up to 20 deterministic `muxed_id` -> `recipient` wallet routes in a single call.
+    /// Useful for efficient batch onboarding of new users.
+    pub fn batch_register_routes(
+        env: Env,
+        muxed_ids: Vec<u64>,
+        recipients: Vec<Address>,
+    ) -> Result<(), Error> {
+        if muxed_ids.len() != recipients.len() {
+            return Err(Error::InvalidAmount);
+        }
+        if muxed_ids.len() > 20 || muxed_ids.len() == 0 {
+            return Err(Error::InvalidAmount);
+        }
+
+        let admin = read_admin(&env)?;
+        admin.require_auth();
+
+        for i in 0..muxed_ids.len() {
+            let muxed_id = muxed_ids.get(i).unwrap();
+            let recipient = recipients.get(i).unwrap();
+            set_persistent(&env, &DataKey::Route(muxed_id), &recipient);
+
+            RouteRegistered {
+                muxed_id,
+                recipient,
+            }
+            .publish(&env);
+        }
+        bump_instance(&env);
         Ok(())
     }
 
@@ -582,5 +614,76 @@ mod test {
             .deposit(&sender, &muxed_target, &amount);
 
         assert_eq!(client.get_virtual_balance(&77), amount);
+    }
+
+    #[test]
+    fn batch_register_routes_adds_multiple_routes() {
+        let (env, client, _admin, _token_id, _sender, _recipient) = setup();
+
+        let muxed_ids = soroban_sdk::vec![&env, 100, 101, 102];
+        let recipients = soroban_sdk::vec![&env, Address::generate(&env), Address::generate(&env), Address::generate(&env)];
+
+        client.batch_register_routes(&muxed_ids, &recipients);
+
+        assert_eq!(client.get_route(&100), Some(recipients.get(0).unwrap()));
+        assert_eq!(client.get_route(&101), Some(recipients.get(1).unwrap()));
+        assert_eq!(client.get_route(&102), Some(recipients.get(2).unwrap()));
+
+        // Verify events published for each route
+        let events = env.events().all().filter_by_contract(&client.address);
+        assert_eq!(events.len(), 3);
+    }
+
+    #[test]
+    fn batch_register_routes_rejects_mismatched_arrays() {
+        let (env, client, _admin, _token_id, _sender, _recipient) = setup();
+
+        let muxed_ids = soroban_sdk::vec![&env, 100, 101];
+        let recipients = soroban_sdk::vec![&env, Address::generate(&env)];
+
+        assert_eq!(
+            client.try_batch_register_routes(&muxed_ids, &recipients),
+            Err(Ok(Error::InvalidAmount))
+        );
+    }
+
+    #[test]
+    fn batch_register_routes_rejects_empty_arrays() {
+        let (env, client, _admin, _token_id, _sender, _recipient) = setup();
+
+        let muxed_ids = soroban_sdk::vec![&env];
+        let recipients = soroban_sdk::vec![&env];
+
+        assert_eq!(
+            client.try_batch_register_routes(&muxed_ids, &recipients),
+            Err(Ok(Error::InvalidAmount))
+        );
+    }
+
+    #[test]
+    fn batch_register_routes_rejects_over_20() {
+        let (env, client, _admin, _token_id, _sender, _recipient) = setup();
+
+        let muxed_ids: soroban_sdk::Vec<u64> = (0..21).collect();
+        let recipients: soroban_sdk::Vec<Address> = (0..21).map(|_| Address::generate(&env)).collect();
+
+        assert_eq!(
+            client.try_batch_register_routes(&muxed_ids, &recipients),
+            Err(Ok(Error::InvalidAmount))
+        );
+    }
+
+    #[test]
+    fn batch_register_routes_accepts_exactly_20() {
+        let (env, client, _admin, _token_id, _sender, _recipient) = setup();
+
+        let muxed_ids: soroban_sdk::Vec<u64> = (0..20).collect();
+        let recipients: soroban_sdk::Vec<Address> = (0..20).map(|_| Address::generate(&env)).collect();
+
+        client.batch_register_routes(&muxed_ids, &recipients);
+
+        for i in 0..20 {
+            assert_eq!(client.get_route(&i), Some(recipients.get(i).unwrap()));
+        }
     }
 }

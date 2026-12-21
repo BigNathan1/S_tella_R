@@ -8,7 +8,14 @@ const EASE = [0.16, 1, 0.3, 1] as const;
 type Stage =
   | { kind: "form" }
   | { kind: "working" }
-  | { kind: "done"; cancelledSends: number; alreadyFrozen: boolean }
+  | {
+      kind: "done";
+      cancelledSends: number;
+      alreadyFrozen: boolean;
+      frozenAt?: string | null;
+      onchainTxHash?: string | null;
+      explorerTxUrl?: string | null;
+    }
   | { kind: "error"; message: string };
 
 /**
@@ -56,6 +63,9 @@ export function PanicClient() {
               <DoneView
                 cancelledSends={stage.cancelledSends}
                 alreadyFrozen={stage.alreadyFrozen}
+                frozenAt={stage.frozenAt}
+                onchainTxHash={stage.onchainTxHash}
+                explorerTxUrl={stage.explorerTxUrl}
               />
             )}
             {stage.kind === "error" && (
@@ -114,6 +124,9 @@ function PanicForm({
         kind: "done",
         cancelledSends: data.cancelledSends ?? 0,
         alreadyFrozen: Boolean(data.alreadyFrozen),
+        frozenAt: data.frozenAt ?? null,
+        onchainTxHash: data.onchainTxHash ?? null,
+        explorerTxUrl: data.explorerTxUrl ?? null,
       });
     } catch {
       onStageChange({
@@ -204,9 +217,15 @@ function WorkingView() {
 function DoneView({
   cancelledSends,
   alreadyFrozen,
+  frozenAt,
+  onchainTxHash,
+  explorerTxUrl,
 }: {
   cancelledSends: number;
   alreadyFrozen: boolean;
+  frozenAt?: string | null;
+  onchainTxHash?: string | null;
+  explorerTxUrl?: string | null;
 }) {
   return (
     <div className="space-y-4 py-2">
@@ -221,6 +240,36 @@ function DoneView({
         Nothing can leave your wallet. You can still receive money as normal,
         and your balance is untouched.
       </p>
+
+      <div className="rounded-2xl border border-ink-200/70 bg-surface-50 px-4 py-3 text-xs space-y-1.5">
+        <div className="flex items-center justify-between">
+          <span className="text-ink-500">Off-chain freeze</span>
+          <span className="font-semibold text-red-700">Active</span>
+        </div>
+        {frozenAt && (
+          <div className="flex items-center justify-between">
+            <span className="text-ink-500">Timestamp</span>
+            <span className="font-mono text-ink-700">
+              {new Date(frozenAt).toLocaleString()}
+            </span>
+          </div>
+        )}
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-ink-500">On-chain tella-policy.freeze()</span>
+          {onchainTxHash && explorerTxUrl ? (
+            <a
+              href={explorerTxUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-mono font-semibold text-blue-700 hover:underline"
+            >
+              {onchainTxHash.slice(0, 8)}…{onchainTxHash.slice(-6)} ↗
+            </a>
+          ) : (
+            <span className="text-ink-500">Off-chain enforced</span>
+          )}
+        </div>
+      </div>
 
       {cancelledSends > 0 && (
         <p className="text-sm leading-relaxed text-ink-500">

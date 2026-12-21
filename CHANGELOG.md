@@ -25,6 +25,9 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   and safe-retry transaction bookkeeping.
 - `SECURITY.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `LICENSE` — OSS
   hygiene docs.
+- Local fallback decoder (used without `SENDAM_AI_BASE_URL`) understands
+  hold / pending-send cancellation phrasings, spend-limit questions and more
+  help and send-history variations, without loosening the strict `SEND` rules.
 - `/admin` shows the active Stellar network as a `Testnet MVP` / `Mainnet`
   badge and a `tella-policy` card with the contract ID linked to
   StellarExpert, or `pending_deploy` when no contract ID is configured
@@ -38,7 +41,7 @@ This project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.htm
   a fixed reason and never fails the page.
 - `/admin` growth charts with a 7d / 30d toggle (`?range=7d|30d`): daily send
   volume, new sponsored wallets and newly verified channels split Telegram /
-  WhatsApp, bucketed in Postgres by `migrations/0030_admin_daily_series.sql`
+  WhatsApp, bucketed in Postgres by `migrations/0031_admin_daily_series.sql`
   and drawn as plain SVG. `/api/admin/stats` accepts the same `range`.
 
 ### Changed

@@ -26,7 +26,7 @@
 -- series. The window ends today (current_date) and is p_days long.
 --
 -- Apply via Supabase SQL editor or
--- `psql $SUPABASE_DB_URL -f migrations/0030_admin_daily_series.sql`.
+-- `psql $SUPABASE_DB_URL -f migrations/0031_admin_daily_series.sql`.
 
 create or replace function public.tella_admin_daily_series(p_days integer)
 returns table (

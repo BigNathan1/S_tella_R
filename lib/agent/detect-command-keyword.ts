@@ -32,7 +32,7 @@ import { fastPathDecode } from "@/lib/agent/fast-path";
  * or "Helper" must not read as "send" or "help".
  */
 const COMMAND_WORDS =
-  /\b(balance|bal|send|transfer|address|wallet|receive|history|transactions?|contacts?|beneficiar(?:y|ies)|faucet|testnet|fund|help|menu|pin|freeze)\b/i;
+  /\b(balance|bal|send|transfer|address|muxed|wallet|receive|history|transactions?|contacts?|beneficiar(?:y|ies)|faucet|testnet|fund|help|menu|pin|freeze)\b/i;
 
 export function hasCommandKeyword(text: string): boolean {
   const trimmed = text.trim();
