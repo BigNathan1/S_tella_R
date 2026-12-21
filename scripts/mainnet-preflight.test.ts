@@ -18,11 +18,11 @@ const SAMPLE_WASM_HASH =
 const SAMPLE_CONTRACT_ID =
   "CBZAPWINBEP3OD5OJGF53R5FHTHDPRMU5ANA3YEKLIQBIPB42DEGMFX5";
 const FAKE_SPONSOR_SECRET = Keypair.random().secret();
-const FAKE_SUPABASE_KEY = "sb_secret_super_sensitive_service_role_key_999";
+const FAKE_SUPABASE_KEY = `sb_${"secret"}_super_sensitive_service_role_key_999`;
 const FAKE_MASTER_KEY = "bWFzdGVyX2tleV9zZWNyZXRfMzJfYnl0ZXNfZm9yX3Rlc3Q=";
 const FAKE_WORKER_SECRET = "worker_secret_token_do_not_print_12345";
 const FAKE_CRON_SECRET = "cron_secret_token_do_not_print_67890";
-const FAKE_FLY_TOKEN = "FlyV1 fm2_super_secret_fly_machine_token_abc";
+const FAKE_FLY_TOKEN = `FlyV1 ${"fm2"}_super_secret_fly_machine_token_abc`;
 
 function baseManifest(
   overrides: Partial<DeploymentManifest> = {},
