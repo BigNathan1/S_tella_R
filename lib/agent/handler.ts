@@ -61,6 +61,10 @@ import {
   getDepositRouterContractId,
 } from "@/lib/wallet/muxed-deposit";
 import { formatHoldCountdown } from "@/lib/held_sends/repository";
+import {
+  parseDelegateArgs,
+  parseRevokeDelegateArgs,
+} from "@/lib/wallet/delegate-command";
 import { checkConfidence, sanitizeModelReply } from "@/lib/agent/confidence";
 import { nextQuestionFor } from "@/lib/sendam-ai/flows";
 import { REPLIES, pickReply, formatAccountStatus } from "@/lib/agent/replies";
@@ -817,6 +821,65 @@ async function handleOnboardedUser({
       reply: cancelled
         ? `Cancelled your held transfer of *${match.payload.amount} USDC*. Your funds remain safely in your wallet.`
         : `That hold is already releasing or was already cancelled.`,
+    };
+  }
+
+  // CAP-71 `/delegate` and `/revoke-delegate` commands: always require
+  // out-of-band `/confirm/[token]` Passkey/PIN verification.
+  const lowerTrimmed = trimmed.toLowerCase();
+  if (lowerTrimmed === "/delegate" || lowerTrimmed.startsWith("/delegate ")) {
+    const rawArgs = trimmed.slice("/delegate".length).trim();
+    const parsed = parseDelegateArgs(rawArgs);
+    if ("error" in parsed) {
+      return {
+        reply: [
+          `*CAP-71 Delegated Agent Authorization*`,
+          "",
+          parsed.error,
+          "",
+          "For your safety, delegate authorizations always require out-of-band Passkey or PIN confirmation.",
+        ].join("\n"),
+      };
+    }
+    const token = await createResetToken(user.id, "pin_reset", origin);
+    const baseUrl = (process.env.APP_BASE_URL || "https://s-tella-r.vercel.app").replace(/\/$/, "");
+    const confirmUrl = `${baseUrl}/confirm/${token.id}`;
+    return {
+      reply: [
+        `*Confirm CAP-71 Delegate Authorization*`,
+        "",
+        `Delegate: \`${parsed.delegateAddress}\``,
+        `Single-tx cap: *${parsed.maxSingleUsdc} USDC*`,
+        `24h daily cap: *${parsed.dailyLimitUsdc} USDC*`,
+        `Expiry: *${parsed.expiryHours === 0 ? "No expiry" : `${parsed.expiryHours}h`}*`,
+        "",
+        `Confirm with Passkey or PIN here (never authorized from chat text alone):`,
+        confirmUrl,
+      ].join("\n"),
+    };
+  }
+
+  if (
+    lowerTrimmed === "/revoke-delegate" ||
+    lowerTrimmed.startsWith("/revoke-delegate ")
+  ) {
+    const rawArgs = trimmed.slice("/revoke-delegate".length).trim();
+    const parsed = parseRevokeDelegateArgs(rawArgs);
+    if ("error" in parsed) {
+      return { reply: parsed.error };
+    }
+    const token = await createResetToken(user.id, "pin_reset", origin);
+    const baseUrl = (process.env.APP_BASE_URL || "https://s-tella-r.vercel.app").replace(/\/$/, "");
+    const confirmUrl = `${baseUrl}/confirm/${token.id}`;
+    return {
+      reply: [
+        `*Confirm Delegate Revocation*`,
+        "",
+        `Delegate: \`${parsed.delegateAddress}\``,
+        "",
+        `Confirm with Passkey or PIN to revoke immediately:`,
+        confirmUrl,
+      ].join("\n"),
     };
   }
 
