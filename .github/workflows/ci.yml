@@ -42,7 +42,7 @@ jobs:
         run: pnpm test
 
       - name: Verify deployment manifests
-        run: npx tsx scripts/verify-deployments.ts
+        run: npx tsx scripts/verify-deployments.ts --json
 
       - name: Production build
         run: pnpm build
