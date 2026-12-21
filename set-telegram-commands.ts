@@ -19,10 +19,12 @@
 //
 // EVERY COMMAND BELOW IS VERIFIED TO RESOLVE. A command in this menu is one
 // tap away, so an entry that falls through to "I didn't understand" is worse
-// than no entry at all. The first six resolve in lib/agent/fast-path.ts
+// than no entry at all. All but status among the first six resolve in lib/agent/fast-path.ts
 // (tier 0, no network); freeze and unfreeze are matched even earlier, by the
 // local detectors in lib/agent/handler.ts, which is deliberate — the kill
 // switch must not depend on the decoder being up. See fast-path.test.ts.
+// /status is matched locally too, by isStatusRequest in
+// lib/agent/detect-command-keyword.ts.
 //
 // Deliberately NOT listed: /faucet, which only resolves through the decoder
 // and is testnet-only, and /reset, which isResetRequest does not match as a
@@ -55,6 +57,7 @@ const COMMANDS: BotCommand[] = [
   { command: "address", description: "Get your wallet address to receive USDC" },
   { command: "send", description: "Send USDC to a number, address, or saved name" },
   { command: "history", description: "See your recent transactions" },
+  { command: "status", description: "Wallet, trustline, PIN/Passkey and freeze status" },
   { command: "cancel", description: "Cancel a send that hasn't gone out yet" },
   { command: "help", description: "See everything I can do" },
   { command: "freeze", description: "Stop all outgoing money right now" },

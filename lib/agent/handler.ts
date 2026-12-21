@@ -29,7 +29,9 @@ import {
 } from "@/lib/beneficiaries/repository";
 import { listRecentTransactions } from "@/lib/transactions/repository";
 import { getWalletBalances } from "@/lib/wallet/stellar";
-import { isMainnet } from "@/lib/wallet/network";
+import { isMainnet, stellarNetwork } from "@/lib/wallet/network";
+import { listChannels } from "@/lib/messaging/channels";
+import { userHasCredential } from "@/lib/webauthn/repository";
 import { getUsdToNgnRate, usdToNgn } from "@/lib/fx/naira";
 import { checkSendLimits, formatLimitFailure } from "@/lib/sends/limits";
 import { isResetRequest } from "@/lib/agent/detect-reset-request";
@@ -55,7 +57,7 @@ import {
 } from "@/lib/wallet/muxed-deposit";
 import { checkConfidence, sanitizeModelReply } from "@/lib/agent/confidence";
 import { nextQuestionFor } from "@/lib/sendam-ai/flows";
-import { REPLIES, pickReply } from "@/lib/agent/replies";
+import { REPLIES, pickReply, formatAccountStatus } from "@/lib/agent/replies";
 import { PROVIDERS } from "@/lib/messaging/providers";
 import type { MessageProvider } from "@/lib/messaging/processed-messages";
 import {
@@ -81,7 +83,10 @@ import {
   isValidBeneficiaryLabel,
   readConfirmReply,
 } from "@/lib/agent/beneficiary-flow";
-import { hasCommandKeyword } from "@/lib/agent/detect-command-keyword";
+import {
+  hasCommandKeyword,
+  isStatusRequest,
+} from "@/lib/agent/detect-command-keyword";
 import {
   ABANDONED_REPLY,
   amountPrompt,
@@ -227,6 +232,10 @@ export async function handleIncomingMessage(
   if (isTelegramLinkRequest(command)) return handleTelegramLinkRequest(user, origin);
 
   if (isGoogleLinkRequest(command)) return handleGoogleLinkRequest(user, origin);
+
+  // Read-only, so it answers without disturbing a flow in progress. Above the
+  // flows so "/status" is never taken as a recipient or a beneficiary name.
+  if (isStatusRequest(text)) return { reply: await getStatusReply(user) };
 
   // Sits below the kill switch and above the decoder-backed flows. Below,
   // because someone mid-send whose phone has just been taken must reach
@@ -2012,6 +2021,42 @@ async function getBalanceReply(
   return {
     reply: [pickReply(REPLIES.balanceIntro, { name }), "", ...lines].join("\n"),
   };
+}
+
+/**
+ * Every lookup is independent and best-effort: a Horizon or database hiccup
+ * marks that one line unknown instead of hiding the freeze state.
+ */
+async function getStatusReply(user: tellaUser): Promise<string> {
+  const lookup = async <T>(label: string, read: () => Promise<T>): Promise<T | null> => {
+    try {
+      return await read();
+    } catch (err) {
+      console.error(`[status] ${label} lookup failed`, { userId: user.id, err });
+      return null;
+    }
+  };
+
+  const ready = gateWalletReady(user);
+  const [channels, balances, passkeyEnrolled] = await Promise.all([
+    lookup("channel", () => listChannels(user.id)),
+    ready.ok ? lookup("trustline", () => getWalletBalances(ready.address)) : null,
+    lookup("passkey", () => userHasCredential(user.id)),
+  ]);
+  const telegram = channels?.find((c) => c.provider === "telegram" && c.verified_at);
+
+  return formatAccountStatus({
+    network: stellarNetwork(),
+    telegramUsername: telegram?.display_name?.replace(/^@/, "") || null,
+    walletStatus: user.wallet_status,
+    address: user.wallet_address,
+    // getWalletBalances lists USDC only when the trustline exists. A wallet
+    // that is not active yet has none, by the provisioning order.
+    trustline: !ready.ok ? false : balances && balances.some((b) => b.symbol === "USDC"),
+    pinSet: Boolean(user.pin_hash),
+    passkeyEnrolled,
+    frozen: isFrozen(user),
+  });
 }
 
 const DIRECTION_ICON = { sent: "↗", received: "↙" } as const;
