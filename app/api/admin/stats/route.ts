@@ -24,11 +24,12 @@ export async function GET() {
   }
 
   try {
-    const [dashboard, sponsor] = await Promise.all([
+    const [dashboard, sponsor, network] = await Promise.all([
       loadDashboard(),
       getSponsorXlmStatus(),
+      loadContractStatus(),
     ]);
-    return NextResponse.json({ ...dashboard, sponsor, network: loadContractStatus() });
+    return NextResponse.json({ ...dashboard, sponsor, network });
   } catch (err) {
     console.error("[admin] stats failed", err);
     return NextResponse.json({ error: "Couldn't load stats" }, { status: 500 });

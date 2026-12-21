@@ -36,15 +36,16 @@ export default async function AdminPage() {
     redirect(raw ? "/admin/login?r=rejected" : "/admin/login?r=nocookie");
   }
 
-  const [data, sponsor] = await Promise.all([
+  const [data, sponsor, network] = await Promise.all([
     loadDashboard(),
     getSponsorXlmStatus(),
+    loadContractStatus(),
   ]);
   return (
     <Dashboard
       data={data}
       sponsor={sponsor}
-      network={loadContractStatus()}
+      network={network}
       email={identity.email}
     />
   );
