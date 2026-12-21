@@ -2,7 +2,7 @@ import { NextResponse, type NextRequest } from "next/server";
 import { cookies } from "next/headers";
 import { ADMIN_COOKIE_NAME, readAdminCookie } from "@/lib/admin/session";
 import { loadContractStatus } from "@/lib/admin/contract-status";
-import { loadDashboard } from "@/lib/analytics/queries";
+import { loadDashboard, parseHeldSendFilter } from "@/lib/analytics/queries";
 import { parseSeriesRange } from "@/lib/analytics/series";
 import { getSponsorXlmStatus } from "@/lib/wallet/sponsor-status";
 
@@ -16,9 +16,11 @@ export const dynamic = "force-dynamic";
  * purpose — the middleware one is a cheap early-out that runs on the edge
  * without node:crypto, and this is the actual authorization decision.
  *
- * `range` picks the growth-series window (default 30 days). `network` carries
- * the active Stellar network and the tella-policy / tella-deposit-router
- * contract cards; a failed live RPC read degrades a card, never the response.
+ * `range` picks the growth-series window (default 30 days). `holdState`
+ * filters the recent 20 held-send rows while preserving full aggregate counts.
+ * `network` carries the active Stellar network and the tella-policy /
+ * tella-deposit-router contract cards; a failed live RPC read degrades a card,
+ * never the response.
  */
 export async function GET(request: NextRequest) {
   const jar = await cookies();
@@ -29,10 +31,11 @@ export async function GET(request: NextRequest) {
   }
 
   const range = parseSeriesRange(request.nextUrl.searchParams.get("range"));
+  const holdFilter = parseHeldSendFilter(request.nextUrl.searchParams.get("holdState"));
 
   try {
     const [dashboard, sponsor, network] = await Promise.all([
-      loadDashboard(range),
+      loadDashboard(range, { holdFilter }),
       getSponsorXlmStatus(),
       loadContractStatus(),
     ]);

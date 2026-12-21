@@ -13,6 +13,7 @@ import {
 } from "@/lib/analytics/series";
 import type { SponsorXlmStatus } from "@/lib/wallet/sponsor-status";
 import { isMainnet } from "@/lib/wallet/network";
+import { HeldSendsTable } from "./held-sends-table";
 
 /**
  * The dashboard, rendered server-side as plain HTML and SVG.
@@ -46,7 +47,7 @@ export function Dashboard({
   network: NetworkStatus;
   email: string;
 }) {
-  const { headline, funnel, daily, channels, security, series, seriesRange } = data;
+  const { headline, funnel, daily, channels, security, series, seriesRange, heldSends } = data;
 
   return (
     <div className="min-h-screen bg-surface-50 px-5 py-10 sm:px-8">
@@ -152,6 +153,13 @@ export function Dashboard({
         </Card>
 
         <GrowthCard series={series} range={seriesRange} />
+
+        <Card
+          title="24h Held Sends"
+          subtitle="Read-only escrow queue (addresses truncated, PII masked)"
+        >
+          <HeldSendsTable initial={heldSends} generatedAt={data.generatedAt} />
+        </Card>
 
         <div className="grid gap-6 lg:grid-cols-2">
           <Card title="Activation" subtitle="Each step as a share of the one above">
