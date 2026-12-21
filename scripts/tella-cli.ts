@@ -6,9 +6,12 @@
  *   pnpm tella muxed --user <handle> [--network testnet|mainnet]
  *   pnpm tella decode <W...> [--json] [--network testnet|mainnet]
  *   pnpm tella policy --owner <G...> [--network testnet|mainnet]
+ *   pnpm tella delegate --owner <G...> --delegate <G...> [--network testnet|mainnet]
  *   pnpm tella send --to <@user|G...|W...> --usdc <amount> [--dry-run] [--network testnet|mainnet]
  */
 
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import {
   Address,
   BASE_FEE,
@@ -312,6 +315,274 @@ async function cmdPolicy(args: string[]) {
   );
 }
 
+const STROOPS_PER_USDC = BigInt(10_000_000);
+const MAX_SAFE_DATE_MS = 8_640_000_000_000_000;
+
+export type DelegateStatus = "active" | "expired" | "not_authorized";
+
+export interface RawDelegatePolicy {
+  max_single: bigint | number | string;
+  daily_limit: bigint | number | string;
+  expires_at: bigint | number | string;
+  allowed_recipients?: unknown[];
+}
+
+export interface RawDailySpendWindow {
+  window_start: bigint | number | string;
+  spent: bigint | number | string;
+}
+
+export interface DelegateExpiryInfo {
+  expiresAt: string;
+  expiresAtIso: string | null;
+  status: "active" | "expired";
+}
+
+export interface FormattedDelegateInspection {
+  standard: "CAP-71 / Protocol 30";
+  network: "TESTNET" | "PUBLIC";
+  contractId: string;
+  owner: string;
+  delegate: string;
+  status: DelegateStatus;
+  delegatePolicy: {
+    max_single: string;
+    max_single_usdc: string;
+    daily_limit: string;
+    daily_limit_usdc: string;
+    expires_at: string;
+    expires_at_iso: string | null;
+    status: "active" | "expired";
+    allowed_recipients: string[];
+  } | null;
+  dailySpend: {
+    window_start: string;
+    window_start_iso: string | null;
+    spent: string;
+    spent_usdc: string;
+  } | null;
+}
+
+export function stroopsToUsdc(stroops: bigint): string {
+  const negative = stroops < BigInt(0);
+  const abs = negative ? -stroops : stroops;
+  const whole = abs / STROOPS_PER_USDC;
+  const frac = (abs % STROOPS_PER_USDC)
+    .toString()
+    .padStart(7, "0")
+    .replace(/0+$/, "");
+  const formatted =
+    frac.length > 0 ? `${whole.toString()}.${frac}` : whole.toString();
+  return negative ? `-${formatted}` : formatted;
+}
+
+export function formatUnixTimestampIso(unixSecs: bigint): string | null {
+  if (unixSecs <= BigInt(0)) return null;
+  const msBigInt = unixSecs * BigInt(1000);
+  if (msBigInt > BigInt(MAX_SAFE_DATE_MS)) return null;
+  const date = new Date(Number(msBigInt));
+  if (Number.isNaN(date.getTime())) return null;
+  return date.toISOString();
+}
+
+export function formatDelegateExpiry(
+  expiresAt: bigint,
+  nowMs: number = Date.now(),
+): DelegateExpiryInfo {
+  if (expiresAt <= BigInt(0)) {
+    return {
+      expiresAt: "0",
+      expiresAtIso: null,
+      status: "active",
+    };
+  }
+  const nowSecs = BigInt(Math.floor(nowMs / 1000));
+  return {
+    expiresAt: expiresAt.toString(),
+    expiresAtIso: formatUnixTimestampIso(expiresAt),
+    status: nowSecs >= expiresAt ? "expired" : "active",
+  };
+}
+
+export function parseDelegateArgs(args: string[]): {
+  owner: string;
+  delegate: string;
+  network: "TESTNET" | "PUBLIC";
+} {
+  const usage =
+    "Usage: pnpm tella delegate --owner <G... Stellar address> --delegate <G... Stellar address> [--network testnet|mainnet]";
+  const owner = getFlag(args, "--owner");
+  if (!owner) {
+    throw new Error(`Missing --owner flag. ${usage}`);
+  }
+  if (!StrKey.isValidEd25519PublicKey(owner)) {
+    throw new Error(
+      `Invalid --owner Stellar StrKey ("${owner}"). Expected a valid G... Ed25519 public key.`,
+    );
+  }
+
+  const delegate = getFlag(args, "--delegate");
+  if (!delegate) {
+    throw new Error(`Missing --delegate flag. ${usage}`);
+  }
+  if (!StrKey.isValidEd25519PublicKey(delegate)) {
+    throw new Error(
+      `Invalid --delegate Stellar StrKey ("${delegate}"). Expected a valid G... Ed25519 public key.`,
+    );
+  }
+
+  return {
+    owner,
+    delegate,
+    network: resolveNetwork(args),
+  };
+}
+
+export function formatDelegateInspection({
+  network,
+  contractId,
+  owner,
+  delegate,
+  rawPolicy,
+  rawDailySpend,
+  nowMs = Date.now(),
+}: {
+  network: "TESTNET" | "PUBLIC";
+  contractId: string;
+  owner: string;
+  delegate: string;
+  rawPolicy: RawDelegatePolicy | null | undefined;
+  rawDailySpend: RawDailySpendWindow | null | undefined;
+  nowMs?: number;
+}): FormattedDelegateInspection {
+  let delegatePolicy: FormattedDelegateInspection["delegatePolicy"] = null;
+  let status: DelegateStatus = "not_authorized";
+
+  if (rawPolicy != null) {
+    const maxSingle = BigInt(rawPolicy.max_single);
+    const dailyLimit = BigInt(rawPolicy.daily_limit);
+    const expiresAt = BigInt(rawPolicy.expires_at);
+    const expiry = formatDelegateExpiry(expiresAt, nowMs);
+    const allowedRecipients = Array.isArray(rawPolicy.allowed_recipients)
+      ? rawPolicy.allowed_recipients.map((addr) => String(addr))
+      : [];
+
+    status = expiry.status;
+    delegatePolicy = {
+      max_single: maxSingle.toString(),
+      max_single_usdc: stroopsToUsdc(maxSingle),
+      daily_limit: dailyLimit.toString(),
+      daily_limit_usdc: stroopsToUsdc(dailyLimit),
+      expires_at: expiry.expiresAt,
+      expires_at_iso: expiry.expiresAtIso,
+      status: expiry.status,
+      allowed_recipients: allowedRecipients,
+    };
+  }
+
+  let dailySpend: FormattedDelegateInspection["dailySpend"] = null;
+  if (rawDailySpend != null) {
+    const windowStart = BigInt(rawDailySpend.window_start);
+    const spent = BigInt(rawDailySpend.spent);
+    dailySpend = {
+      window_start: windowStart.toString(),
+      window_start_iso: formatUnixTimestampIso(windowStart),
+      spent: spent.toString(),
+      spent_usdc: stroopsToUsdc(spent),
+    };
+  }
+
+  return {
+    standard: "CAP-71 / Protocol 30",
+    network,
+    contractId,
+    owner,
+    delegate,
+    status,
+    delegatePolicy,
+    dailySpend,
+  };
+}
+
+async function cmdDelegate(args: string[]) {
+  const { owner, delegate, network } = parseDelegateArgs(args);
+  const manifest = getManifest(network);
+  const rpcUrl = getRpcUrl(network);
+  const server = new rpc.Server(rpcUrl);
+  const contract = new Contract(manifest.contractId);
+  const passphrase =
+    network === "PUBLIC"
+      ? "Public Global Stellar Network ; September 2015"
+      : "Test SDF Network ; September 2015";
+
+  const dummyAccount = await server.getAccount(owner).catch(() => null);
+  const source =
+    dummyAccount ??
+    ({
+      accountId: () => Keypair.random().publicKey(),
+      sequenceNumber: () => "0",
+      incrementSequenceNumber: () => {},
+    } as never);
+
+  const ownerScVal = new Address(owner).toScVal();
+  const delegateScVal = new Address(delegate).toScVal();
+
+  const txDelegatePolicy = new TransactionBuilder(source, {
+    fee: BASE_FEE,
+    networkPassphrase: passphrase,
+  })
+    .addOperation(contract.call("get_delegate_policy", ownerScVal, delegateScVal))
+    .setTimeout(30)
+    .build();
+
+  const txDelegateDailySpend = new TransactionBuilder(source, {
+    fee: BASE_FEE,
+    networkPassphrase: passphrase,
+  })
+    .addOperation(
+      contract.call("get_delegate_daily_spend", ownerScVal, delegateScVal),
+    )
+    .setTimeout(30)
+    .build();
+
+  const [simPolicy, simDailySpend] = await Promise.all([
+    server.simulateTransaction(txDelegatePolicy),
+    server.simulateTransaction(txDelegateDailySpend),
+  ]);
+
+  if (rpc.Api.isSimulationError(simPolicy)) {
+    throw new Error(
+      `get_delegate_policy simulation failed on ${network}: ${simPolicy.error}`,
+    );
+  }
+  if (rpc.Api.isSimulationError(simDailySpend)) {
+    throw new Error(
+      `get_delegate_daily_spend simulation failed on ${network}: ${simDailySpend.error}`,
+    );
+  }
+
+  const rawPolicy =
+    rpc.Api.isSimulationSuccess(simPolicy) && simPolicy.result
+      ? (scValToNative(simPolicy.result.retval) as RawDelegatePolicy | null | undefined)
+      : null;
+
+  const rawDailySpend =
+    rpc.Api.isSimulationSuccess(simDailySpend) && simDailySpend.result
+      ? (scValToNative(simDailySpend.result.retval) as RawDailySpendWindow | null | undefined)
+      : null;
+
+  const formatted = formatDelegateInspection({
+    network,
+    contractId: manifest.contractId,
+    owner,
+    delegate,
+    rawPolicy,
+    rawDailySpend,
+  });
+
+  console.log(JSON.stringify(formatted, null, 2));
+}
+
 async function cmdSend(args: string[]) {
   const to = getFlag(args, "--to");
   const usdc = getFlag(args, "--usdc");
@@ -397,6 +668,8 @@ Commands:
       Decode a CAP-0084 W... muxed contract address into router C..., muxedId & Stellar Expert URL
   pnpm tella policy --owner <G...> [--network testnet|mainnet]
       Query live on-chain TellaPolicyContract spend caps & freeze state
+  pnpm tella delegate --owner <G...> --delegate <G...> [--network testnet|mainnet]
+      Inspect CAP-71 delegated spending policy, expiry status & 24h usage
   pnpm tella send --to <@handle|G...|W...> --usdc <amount> [--dry-run]
       Simulate a policy-guarded or muxed-router USDC transfer
 `);
@@ -417,6 +690,9 @@ async function main() {
     case "policy":
       await cmdPolicy(rest);
       break;
+    case "delegate":
+      await cmdDelegate(rest);
+      break;
     case "send":
       await cmdSend(rest);
       break;
@@ -428,7 +704,14 @@ async function main() {
   }
 }
 
-main().catch((err) => {
-  console.error("[tella-cli] ERROR:", err instanceof Error ? err.message : err);
-  process.exit(1);
-});
+const isDirectRun =
+  typeof process !== "undefined" &&
+  process.argv[1] !== undefined &&
+  fileURLToPath(import.meta.url) === path.resolve(process.argv[1]);
+
+if (isDirectRun) {
+  main().catch((err) => {
+    console.error("[tella-cli] ERROR:", err instanceof Error ? err.message : err);
+    process.exit(1);
+  });
+}
