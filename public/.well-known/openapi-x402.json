@@ -1,0 +1,65 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "Tella Stellar x402 Agentic Policy Verification API",
+    "version": "1.0.0",
+    "description": "HTTP 402 (x402) machine-payable API settled in Circle USDC SEP-41 SAC on Stellar (CAIP-2 stellar:pubnet / stellar:testnet) for querying wallet risk/policy posture and sponsor-reserve quotes."
+  },
+  "servers": [
+    {
+      "url": "https://s-tella-r.vercel.app",
+      "description": "Production (Stellar Mainnet / stellar:pubnet)"
+    }
+  ],
+  "paths": {
+    "/api/x402/policy-check": {
+      "get": {
+        "operationId": "getPolicyCheck",
+        "summary": "Query wallet policy posture and sponsor-reserve quote (x402 paid)",
+        "parameters": [
+          {
+            "name": "address",
+            "in": "query",
+            "required": true,
+            "description": "Stellar Ed25519 public key (G...)",
+            "schema": { "type": "string", "pattern": "^G[A-Z2-7]{55}$" }
+          },
+          {
+            "name": "X-PAYMENT",
+            "in": "header",
+            "required": false,
+            "description": "Base64-encoded JSON x402 payment receipt ({ txHash, network, asset, amount, payer }) settled in Circle USDC SAC.",
+            "schema": { "type": "string" }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Signed wallet policy posture and sponsor-reserve quote",
+            "headers": {
+              "X-PAYMENT-RESPONSE": {
+                "description": "Base64-encoded settlement confirmation",
+                "schema": { "type": "string" }
+              },
+              "X-TELLA-SIGNATURE": {
+                "description": "HMAC-SHA256 hex signature over the canonical JSON response payload",
+                "schema": { "type": "string" }
+              }
+            }
+          },
+          "402": {
+            "description": "Payment Required — returns x402 payment requirements for Circle USDC SAC (CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75) distinct from classic issuer (GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN).",
+            "headers": {
+              "X-PAYMENT-REQUIRED": {
+                "description": "Base64-encoded x402 payment requirements",
+                "schema": { "type": "string" }
+              }
+            }
+          },
+          "409": {
+            "description": "Replay detected — payment receipt txHash has already been redeemed"
+          }
+        }
+      }
+    }
+  }
+}
