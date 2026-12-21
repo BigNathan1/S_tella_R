@@ -95,6 +95,14 @@ export interface SecurityPosture {
   frozen: number;
 }
 
+export interface WorkerHeartbeat {
+  lastPagingToken: string | null;
+  updatedAt: string | null;
+  ageSeconds: number | null;
+  stale: boolean;
+  status: "Healthy" | "Stale > 2m" | "Unknown";
+}
+
 export interface DashboardData {
   headline: Headline;
   funnel: FunnelStage[];
@@ -105,6 +113,7 @@ export interface DashboardData {
   series: SeriesPoint[];
   seriesRange: SeriesRange;
   heldSends: HeldSendsSummary;
+  workerHeartbeat: WorkerHeartbeat;
   generatedAt: string;
 }
 
@@ -184,7 +193,7 @@ export async function loadDashboard(
   const supabase = getSupabaseAdmin();
   const holdFilter = options.holdFilter ?? "all";
 
-  const [users, transactions, senders, channels, security, daily, series, heldSends] =
+  const [users, transactions, senders, channels, security, daily, series, heldSends, cursorRow] =
     await Promise.all([
       supabase.rpc("tella_admin_user_counts"),
       supabase.rpc("tella_admin_transaction_totals"),
@@ -194,6 +203,11 @@ export async function loadDashboard(
       supabase.rpc("tella_admin_daily_activity"),
       supabase.rpc("tella_admin_daily_series", { p_days: seriesRange }),
       loadHeldSends(holdFilter),
+      supabase
+        .from("tella_stellar_stream_cursor")
+        .select("last_paging_token, updated_at")
+        .eq("id", "singleton")
+        .maybeSingle(),
     ]);
 
   for (const [name, res] of Object.entries({
@@ -217,6 +231,24 @@ export async function loadDashboard(
   const withWallet = num(u.with_wallet);
   const everReceived = num(u.ever_received);
   const everSent = num(s.senders);
+
+  const cursorData = cursorRow.data as {
+    last_paging_token?: string | null;
+    updated_at?: string | null;
+  } | null;
+  const updatedAt = cursorData?.updated_at ?? null;
+  const ageSeconds =
+    updatedAt && Number.isFinite(new Date(updatedAt).getTime())
+      ? Math.max(0, Math.floor((Date.now() - new Date(updatedAt).getTime()) / 1000))
+      : null;
+  const stale = ageSeconds !== null && ageSeconds > 120;
+  const workerHeartbeat: WorkerHeartbeat = {
+    lastPagingToken: cursorData?.last_paging_token ?? null,
+    updatedAt,
+    ageSeconds,
+    stale,
+    status: ageSeconds === null ? "Unknown" : stale ? "Stale > 2m" : "Healthy",
+  };
 
   return {
     headline: {
@@ -260,6 +292,7 @@ export async function loadDashboard(
     series: toSeries(series.data, seriesRange),
     seriesRange,
     heldSends,
+    workerHeartbeat,
     generatedAt: new Date().toISOString(),
   };
 }
