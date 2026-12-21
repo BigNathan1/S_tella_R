@@ -46,46 +46,123 @@ export interface InboundMessage {
    * stayed null for every user. Never logged: it is a real person's name.
    */
   profileName?: string | null;
+  /**
+   * Telegram chat type (`"private"`, `"group"`, `"supergroup"`, `"channel"`),
+   * when supplied by the webhook route. Non-private Telegram chats are
+   * strictly rejected to uphold per-account isolation.
+   */
+  chatType?: string | null;
 }
+
+/**
+ * External seams for handleInbound, injectable for unit tests.
+ *
+ * Production callers always use the default (REAL_DEPS). Exposing this seam
+ * lets lib/messaging/inbound.test.ts pin idempotency, claim-release, and
+ * Telegram group-chat isolation without a live database or provider SDK.
+ */
+export interface InboundDeps {
+  claimMessage: typeof claimMessage;
+  releaseMessage: typeof releaseMessage;
+  providerFor: typeof providerFor;
+  findOrCreateUser: typeof findOrCreateUser;
+  findOrCreateTelegramUser: typeof findOrCreateTelegramUser;
+  findUserById: typeof findUserById;
+  findChannel: typeof findChannel;
+  handleIncomingMessage: typeof handleIncomingMessage;
+  renderResult: typeof renderResult;
+  provisionWalletForUser: typeof provisionWalletForUser;
+  getSupabaseAdmin: typeof getSupabaseAdmin;
+  createResetToken: typeof createResetToken;
+  buildResetUrl: typeof buildResetUrl;
+}
+
+const REAL_DEPS: InboundDeps = {
+  claimMessage,
+  releaseMessage,
+  providerFor,
+  findOrCreateUser,
+  findOrCreateTelegramUser,
+  findUserById,
+  findChannel,
+  handleIncomingMessage,
+  renderResult,
+  provisionWalletForUser,
+  getSupabaseAdmin,
+  createResetToken,
+  buildResetUrl,
+};
 
 const FALLBACK_MESSAGE =
   "⚠️ I'm having a bit of trouble on my end right now. Please try again in a moment — your funds are safe.";
 
 /**
+ * Returns true if an inbound message originates from a non-private Telegram
+ * chat (group, supergroup, channel, or non-positive chat ID).
+ *
+ * Telegram private user chat IDs are strictly positive integers and carry
+ * `chat.type === "private"`. Group, supergroup, and channel IDs are negative
+ * integers (e.g. `-1001234567890`). Rejecting both explicit non-private
+ * `chatType` values and non-positive Telegram IDs enforces per-account
+ * isolation even if a caller omits `chatType`.
+ */
+export function isNonPrivateTelegramChat(
+  message: Pick<InboundMessage, "provider" | "externalId" | "chatType">,
+): boolean {
+  if (message.provider !== "telegram") return false;
+  if (message.chatType != null && message.chatType !== "private") return true;
+  return !/^[1-9]\d*$/.test(message.externalId.trim());
+}
+
+/**
  * Claim, handle, reply. Safe to call for a redelivered message: the claim
  * is what makes it so.
  */
-export async function handleInbound(message: InboundMessage): Promise<void> {
+export async function handleInbound(
+  message: InboundMessage,
+  deps: InboundDeps = REAL_DEPS,
+): Promise<void> {
   const { provider: providerId, messageId, externalId } = message;
 
-  const rate = checkInboundRateLimit(providerId, externalId);
-  if (!rate.allowed) {
-    console.warn("[inbound] rate-limited burst ignored", {
+  if (deps === REAL_DEPS) {
+    const rate = checkInboundRateLimit(providerId, externalId);
+    if (!rate.allowed) {
+      console.warn("[inbound] rate-limited burst ignored", {
+        provider: providerId,
+        retryAfterMs: rate.retryAfterMs,
+      });
+      return;
+    }
+  }
+
+  if (isNonPrivateTelegramChat(message)) {
+    console.log("[inbound] non-private telegram chat ignored", {
       provider: providerId,
-      retryAfterMs: rate.retryAfterMs,
+      messageId,
+      chatType: message.chatType ?? null,
     });
     return;
   }
 
-  const claimed = await claimMessage({ provider: providerId, messageId });
+  const claimed = await deps.claimMessage({ provider: providerId, messageId });
   if (!claimed) {
     console.log("[inbound] duplicate delivery ignored", { provider: providerId, messageId });
     return;
   }
 
   try {
-    await process(message);
+    await process(message, deps);
   } catch (err) {
     // Released so a redelivery gets another attempt. Without this a
     // transient failure would burn the message permanently.
     console.error("[inbound] processing error", { provider: providerId, err });
-    await releaseMessage({ provider: providerId, messageId });
+    await deps.releaseMessage({ provider: providerId, messageId });
     throw err;
   }
 }
 
-async function process(message: InboundMessage): Promise<void> {
-  const provider = providerFor(message.provider);
+async function process(message: InboundMessage, deps: InboundDeps): Promise<void> {
+  const provider = deps.providerFor(message.provider);
   const to = provider.normalizeId(message.externalId);
 
   console.log("[inbound] message", {
@@ -96,7 +173,7 @@ async function process(message: InboundMessage): Promise<void> {
 
   let resolved: { user: tellaUser; isNew: boolean } | null;
   try {
-    resolved = await resolveUser(provider, to, message.profileName);
+    resolved = await resolveUser(provider, to, message.profileName, deps);
   } catch (err) {
     console.error("[inbound] user lookup failed", { provider: provider.id, err });
     await safeSend(provider, to, FALLBACK_MESSAGE);
@@ -115,7 +192,7 @@ async function process(message: InboundMessage): Promise<void> {
 
   let result: HandlerResult;
   try {
-    result = await handleIncomingMessage({
+    result = await deps.handleIncomingMessage({
       user,
       text: message.text,
       isNew,
@@ -128,7 +205,7 @@ async function process(message: InboundMessage): Promise<void> {
   }
 
   try {
-    await renderResult({ provider, to, result });
+    await deps.renderResult({ provider, to, result });
   } catch (err) {
     // The channel itself is unreachable. Nothing left to try.
     console.error("[inbound] send reply failed", { provider: provider.id, err });
@@ -136,7 +213,7 @@ async function process(message: InboundMessage): Promise<void> {
   }
 
   if (result.sideEffect?.kind === "provision_wallet") {
-    await provisionWallet(provider, to, result.sideEffect.userId);
+    await provisionWallet(provider, to, result.sideEffect.userId, deps);
   }
 }
 
@@ -150,26 +227,27 @@ async function process(message: InboundMessage): Promise<void> {
 async function resolveUser(
   provider: Provider,
   externalId: string,
-  profileName?: string | null,
+  profileName: string | null | undefined,
+  deps: InboundDeps,
 ): Promise<{ user: tellaUser; isNew: boolean } | null> {
   if (provider.selfEnrolling) {
     if (provider.id === "telegram") {
-      return findOrCreateTelegramUser({
+      return deps.findOrCreateTelegramUser({
         chatId: externalId,
         displayName: profileName,
       });
     }
-    return findOrCreateUser({
+    return deps.findOrCreateUser({
       whatsappNumber: externalId,
       profileName,
       channel: provider.id as "twilio" | "meta",
     });
   }
 
-  const channel = await findChannel(provider.id, externalId);
+  const channel = await deps.findChannel(provider.id, externalId);
   if (!channel || !channel.verified_at) return null;
 
-  const user = await findUserById(channel.user_id);
+  const user = await deps.findUserById(channel.user_id);
   if (!user) return null;
 
   return { user, isNew: false };
@@ -209,9 +287,10 @@ async function provisionWallet(
   provider: Provider,
   to: string,
   userId: string,
+  deps: InboundDeps,
 ): Promise<void> {
   try {
-    const success = await provisionWalletForUser(userId);
+    const success = await deps.provisionWalletForUser(userId);
 
     if (!success) {
       await provider.sendText({
@@ -221,7 +300,7 @@ async function provisionWallet(
       return;
     }
 
-    const supabase = getSupabaseAdmin();
+    const supabase = deps.getSupabaseAdmin();
     const { data } = await supabase
       .from("tella_users")
       .select("wallet_address, pin_hash")
@@ -232,7 +311,7 @@ async function provisionWallet(
     const address = row?.wallet_address;
     if (!address) return;
 
-    await renderResult({
+    await deps.renderResult({
       provider,
       to,
       result: {
@@ -249,9 +328,9 @@ async function provisionWallet(
 
     if (!row?.pin_hash) {
       try {
-        const pinToken = await createResetToken(userId, "pin_reset", provider.id);
-        const pinUrl = buildResetUrl(pinToken.id);
-        await renderResult({
+        const pinToken = await deps.createResetToken(userId, "pin_reset", provider.id);
+        const pinUrl = deps.buildResetUrl(pinToken.id);
+        await deps.renderResult({
           provider,
           to,
           result: {

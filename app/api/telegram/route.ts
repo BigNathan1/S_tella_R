@@ -169,6 +169,7 @@ export async function POST(request: Request) {
         text: inbound.text,
         messageId: inbound.messageId,
         profileName: inbound.username,
+        chatType: inbound.chatType,
       });
     } catch (err) {
       console.error("[telegram] inbound failed", { id: inbound.messageId, err });
@@ -180,6 +181,7 @@ export async function POST(request: Request) {
 
 interface InboundUpdate {
   chatId: string;
+  chatType: string;
   text: string;
   messageId: string;
   username: string | null;
@@ -200,6 +202,7 @@ interface InboundUpdate {
 function extractInbound(update: TelegramUpdate): InboundUpdate | null {
   const cb = update.callback_query;
   if (cb?.data && cb.message) {
+    if (cb.message.chat.type !== "private") return null;
     const title = titleForCallbackData(cb.data);
     // An id we no longer render — an old message tapped after a deploy that
     // renamed it. Acknowledged rather than answered, since guessing what a
@@ -210,6 +213,7 @@ function extractInbound(update: TelegramUpdate): InboundUpdate | null {
     }
     return {
       chatId: String(cb.message.chat.id),
+      chatType: cb.message.chat.type,
       text: title,
       // Deduped on the callback id, not the message id: the same message can
       // be tapped more than once and each tap is a real, separate intent.
@@ -234,6 +238,7 @@ function extractInbound(update: TelegramUpdate): InboundUpdate | null {
 
   return {
     chatId: String(message.chat.id),
+    chatType: message.chat.type,
     text: trimmed,
     messageId: String(update.update_id),
     username: message.from?.username ?? null,
