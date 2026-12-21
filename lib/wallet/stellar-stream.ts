@@ -101,6 +101,81 @@ export interface IncomingPayment {
   assetCode?: string;
   assetIssuer?: string;
   amount: string;
+  /** Optional CAP-0084 64-bit muxed deposit id for TellaDepositRouter events. */
+  muxedId?: string;
+  /** Event discriminator for Soroban router deposits. */
+  sourceEvent?: "muxed_deposit_routed" | "muxed_deposit_credited";
+}
+
+export interface RouterContractEvent {
+  id: string;
+  txHash: string;
+  topicName: string;
+  topics: unknown[];
+  value: unknown;
+}
+
+function stroopsToUsdcAmount(raw: unknown): string | null {
+  if (typeof raw !== "bigint" && typeof raw !== "number" && typeof raw !== "string") {
+    return null;
+  }
+  const n = BigInt(raw);
+  if (n <= BigInt(0)) return null;
+  const whole = n / BigInt(10_000_000);
+  const frac = (n % BigInt(10_000_000)).toString().padStart(7, "0").replace(/0+$/, "");
+  return frac ? `${whole}.${frac}` : whole.toString();
+}
+
+/**
+ * Decodes `MuxedDepositRouted` and `MuxedDepositCredited` contract events from
+ * `TellaDepositRouter` into an `IncomingPayment` payload for `/api/internal/stellar-payment`.
+ */
+export function decodeMuxedDepositEvent(
+  ev: RouterContractEvent,
+  usdc: { code: string; issuer: string },
+): IncomingPayment | null {
+  if (
+    ev.topicName !== "muxed_deposit_routed" &&
+    ev.topicName !== "muxed_deposit_credited"
+  ) {
+    return null;
+  }
+
+  const rawMuxedId = ev.topics[1];
+  const muxedId =
+    typeof rawMuxedId === "bigint" ||
+    typeof rawMuxedId === "number" ||
+    typeof rawMuxedId === "string"
+      ? String(rawMuxedId)
+      : "";
+  const from = typeof ev.topics[2] === "string" ? ev.topics[2] : "";
+  const val = ev.value as { recipient?: unknown; amount?: unknown } | null;
+  const amount = stroopsToUsdcAmount(val?.amount);
+
+  if (!muxedId || !from || !amount) return null;
+
+  const to =
+    ev.topicName === "muxed_deposit_routed"
+      ? typeof val?.recipient === "string"
+        ? val.recipient
+        : ""
+      : `muxed:${muxedId}`;
+
+  if (!to) return null;
+
+  return {
+    operationId: ev.id,
+    pagingToken: ev.id,
+    txHash: ev.txHash,
+    from,
+    to,
+    assetType: "credit_alphanum4",
+    assetCode: usdc.code,
+    assetIssuer: usdc.issuer,
+    amount,
+    muxedId,
+    sourceEvent: ev.topicName,
+  };
 }
 
 /**

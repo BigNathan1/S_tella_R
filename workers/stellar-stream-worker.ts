@@ -25,7 +25,10 @@ import {
   redactUrl,
   sanitizeRpcError,
 } from "@/lib/wallet/rpc";
-import type { IncomingPayment } from "@/lib/wallet/stellar-stream";
+import {
+  decodeMuxedDepositEvent,
+  type IncomingPayment,
+} from "@/lib/wallet/stellar-stream";
 
 export const DEFAULT_HEALTH_PORT = 8080;
 export const RPC_POLL_STALE_THRESHOLD_MS = 120_000;
@@ -384,6 +387,51 @@ async function runRpcEventPoller(
   }
 }
 
+async function runDepositRouterPoller(
+  routerContractId: string,
+  signal: AbortSignal,
+  config: WorkerConfig,
+): Promise<void> {
+  const configuredUsdc = usdcAsset();
+  let cursor: string | undefined;
+  let nextLedger: number | undefined;
+
+  console.log("[stellar-stream-worker] starting TellaDepositRouter getEvents poller", {
+    routerContractId,
+    pollMs: config.rpcPollIntervalMs,
+  });
+
+  while (!signal.aborted) {
+    try {
+      const batch = await pollContractEvents({
+        contractId: routerContractId,
+        cursor,
+        startLedger: nextLedger,
+      });
+
+      for (const ev of batch.events) {
+        const payment = decodeMuxedDepositEvent(ev, configuredUsdc);
+        if (!payment) continue;
+        await forwardPayment(config, payment);
+      }
+
+      if (batch.nextCursor) {
+        cursor = batch.nextCursor;
+      } else {
+        nextLedger = batch.latestLedger + 1;
+      }
+    } catch (err) {
+      console.error("[stellar-stream-worker] router RPC poll error", {
+        error: sanitizeRpcError(err),
+      });
+    }
+
+    if (!signal.aborted) {
+      await abortableSleep(config.rpcPollIntervalMs, signal);
+    }
+  }
+}
+
 async function runHorizonStream(
   healthState: WorkerHealthState,
   config: WorkerConfig,
@@ -454,6 +502,8 @@ async function main() {
   const config = loadWorkerConfig();
   const eventSource = process.env.STELLAR_EVENT_SOURCE?.trim().toLowerCase();
   const contractId = getPolicyContractId();
+  const routerContractId =
+    process.env.STELLAR_DEPOSIT_ROUTER_CONTRACT_ID?.trim() || null;
   const useRpcPoller =
     eventSource !== "horizon" &&
     Boolean(
@@ -467,15 +517,6 @@ async function main() {
   const abortController = new AbortController();
   let closeHorizonStream: (() => void) | null = null;
 
-<<<<<<< HEAD
-  if (
-    contractId &&
-    (eventSource === "both" ||
-      eventSource === "rpc" ||
-      process.env.STELLAR_USE_POLICY_CONTRACT === "true")
-  ) {
-    await Promise.all([runRpcEventPoller(contractId), runHorizonStream()]);
-=======
   const healthServer = createHealthServer(() => healthState);
   await new Promise<void>((resolve, reject) => {
     healthServer.once("error", reject);
@@ -506,32 +547,27 @@ async function main() {
     void shutdown("SIGINT");
   });
 
+  const tasks: Promise<void>[] = [
+    runHorizonStream(healthState, config).then((close) => {
+      closeHorizonStream = close;
+    }),
+  ];
+
   if (useRpcPoller && contractId) {
-    // Run BOTH the Stellar RPC getEvents poller (tella-policy contract sends &
-    // hold releases) AND the Horizon USDC-filtered stream (external USDC
-    // deposits from exchanges/wallets) in parallel. /api/internal/stellar-payment
-    // deduplicates by operationId so recipients always get one instant alert.
-    await Promise.all([
+    tasks.push(
       runRpcEventPoller(contractId, healthState, abortController.signal, config),
-      runHorizonStream(healthState, config).then((close) => {
-        closeHorizonStream = close;
-      }),
-    ]);
->>>>>>> pr/233
-    return;
+    );
   }
 
-  closeHorizonStream = await runHorizonStream(healthState, config);
+  if (routerContractId && eventSource !== "horizon") {
+    tasks.push(
+      runDepositRouterPoller(routerContractId, abortController.signal, config),
+    );
+  }
+
+  await Promise.all(tasks);
 }
 
-<<<<<<< HEAD
-main().catch((err) => {
-  console.error("[stellar-stream-worker] fatal", {
-    error: sanitizeRpcError(err),
-  });
-  process.exit(1);
-});
-=======
 function isDirectExecution(): boolean {
   const entry = process.argv[1];
   if (!entry) return false;
@@ -540,8 +576,9 @@ function isDirectExecution(): boolean {
 
 if (isDirectExecution()) {
   main().catch((err) => {
-    console.error("[stellar-stream-worker] fatal", err);
+    console.error("[stellar-stream-worker] fatal", {
+      error: sanitizeRpcError(err),
+    });
     process.exit(1);
   });
 }
->>>>>>> pr/233
