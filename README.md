@@ -329,6 +329,7 @@ Copy `.env.example` to `.env`. Core Stellar Mainnet production variables:
 
 | Document | What It Covers |
 |----------|----------------|
+| [docs/API_REFERENCE.md](docs/API_REFERENCE.md) | OpenAPI-style HTTP reference for all public, webhook, confirmation, security, cron, and internal endpoints. |
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Deep-dive system architecture, 3-tier contract storage/TTL layout, auth trees, and RPC design. |
 | [SECURITY.md](SECURITY.md) | Custody transparency, WebAuthn/PIN rate limiting, panic-freeze invariants, and disclosure policy. |
 | [docs/MAINNET_DEPLOYMENT_MANIFEST.md](docs/MAINNET_DEPLOYMENT_MANIFEST.md) | Complete 7-component Mainnet deployment inventory, env matrix, and cutover runbook. |
