@@ -65,6 +65,12 @@ import {
   parseDelegateArgs,
   parseRevokeDelegateArgs,
 } from "@/lib/wallet/delegate-command";
+import { listTransactionsLast30Days } from "@/lib/transactions/repository";
+import {
+  formatActivityCsv,
+  formatActivityJson,
+} from "@/lib/transactions/export-statement";
+import { sendTelegramDocument } from "@/lib/telegram/client";
 import { checkConfidence, sanitizeModelReply } from "@/lib/agent/confidence";
 import { nextQuestionFor } from "@/lib/sendam-ai/flows";
 import { REPLIES, pickReply, formatAccountStatus } from "@/lib/agent/replies";
@@ -899,6 +905,48 @@ async function handleOnboardedUser({
         `Scannable QR card: ${qrImageUrl}`,
       ].join("\n"),
       followUp: user.wallet_address,
+    };
+  }
+
+  // `/export-summary [json]` command: strictly scoped 30-day CSV/JSON activity statement.
+  const lowerExport = trimmed.toLowerCase();
+  if (
+    lowerExport === "/export-summary" ||
+    lowerExport === "/export-summary csv" ||
+    lowerExport === "/export-summary json"
+  ) {
+    const asJson = lowerExport.endsWith("json");
+    const rows = await listTransactionsLast30Days(user.id);
+    if (rows.length === 0) {
+      return {
+        reply: `You have no Stellar USDC activity in the last 30 days to export, ${name}.`,
+      };
+    }
+
+    const content = asJson ? formatActivityJson(rows) : formatActivityCsv(rows);
+    const filename = `tella-statement-30d.${asJson ? "json" : "csv"}`;
+    const mimeType = asJson ? "application/json" : "text/csv";
+
+    if (origin === "telegram" && user.whatsapp_number.startsWith("tg:")) {
+      const chatId = user.whatsapp_number.slice(3);
+      try {
+        await sendTelegramDocument({
+          to: chatId,
+          filename,
+          content,
+          mimeType,
+          caption: `Your 30-day Stellar USDC activity statement (${rows.length} entries).`,
+        });
+        return {
+          reply: `Sent your 30-day ${asJson ? "JSON" : "CSV"} activity statement (${rows.length} entries).`,
+        };
+      } catch (err) {
+        console.warn("[agent] sendTelegramDocument failed", { err });
+      }
+    }
+
+    return {
+      reply: `Your 30-day activity statement has *${rows.length}* entries. Run \`/export-summary\` from Telegram to receive the downloadable \`${filename}\` file.`,
     };
   }
 

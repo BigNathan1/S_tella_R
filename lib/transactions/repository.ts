@@ -300,3 +300,28 @@ export async function sumSentUsdcSince(
   }, 0);
 }
 
+/**
+ * Lists the last 30 days of transactions strictly scoped to `userId`.
+ */
+export async function listTransactionsLast30Days(userId: string) {
+  const supabase = getSupabaseAdmin();
+  const since = new Date(Date.now() - 30 * 24 * 60 * 60 * 1000).toISOString();
+
+  const { data, error } = await supabase
+    .from("tella_transactions")
+    .select("created_at, direction, amount_usdc, counterparty, tx_hash, status")
+    .eq("user_id", userId)
+    .gte("created_at", since)
+    .order("created_at", { ascending: false });
+
+  if (error) throw new Error(`listTransactionsLast30Days failed: ${error.message}`);
+  return (data ?? []) as Array<{
+    created_at: string;
+    direction: string;
+    amount_usdc: string;
+    counterparty?: string | null;
+    tx_hash?: string | null;
+    status?: string | null;
+  }>;
+}
+
