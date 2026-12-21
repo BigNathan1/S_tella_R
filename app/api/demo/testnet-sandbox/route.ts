@@ -1,5 +1,16 @@
 import { NextResponse } from "next/server";
-import { Keypair, StrKey, rpc, xdr } from "@stellar/stellar-sdk";
+import {
+  Account,
+  Address,
+  Contract,
+  Keypair,
+  Networks,
+  StrKey,
+  TransactionBuilder,
+  rpc,
+  scValToNative,
+  xdr,
+} from "@stellar/stellar-sdk";
 import testnetManifest from "@/.deployments/testnet.json";
 import { buildUserMuxedDeposit } from "@/lib/wallet/muxed-deposit";
 
@@ -27,17 +38,121 @@ interface TestnetManifestShape {
  *    creates an ephemeral Testnet account and funds it live via Stellar
  *    Friendbot — returning a verifiable Testnet tx hash & Stellar Expert link.
  */
+function stroopsToUsdc(stroops: bigint): number {
+  return Number(stroops) / 10_000_000;
+}
+
+async function simulateReadOnlyCall(
+  server: rpc.Server,
+  contractId: string,
+  method: string,
+  args: xdr.ScVal[],
+): Promise<unknown> {
+  const dummyAccount = new Account(
+    "GAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAWHF",
+    "0",
+  );
+  const contract = new Contract(contractId);
+  const tx = new TransactionBuilder(dummyAccount, {
+    fee: "100",
+    networkPassphrase: Networks.TESTNET,
+  })
+    .addOperation(contract.call(method, ...args))
+    .setTimeout(30)
+    .build();
+
+  const sim = await server.simulateTransaction(tx);
+  if (rpc.Api.isSimulationSuccess(sim) && sim.result) {
+    return scValToNative(sim.result.retval);
+  }
+  return null;
+}
+
 export async function POST(request: Request) {
   try {
     const body = (await request.json().catch(() => ({}))) as {
+      action?: string;
+      address?: string;
+      amountUsdc?: number;
       handle?: string;
       walletAddress?: string;
       passkeyCredentialId?: string;
       provisionDemoAccount?: boolean;
     };
 
-    const handle = (body.handle || "@judge_demo").trim().slice(0, 64);
     const manifest = testnetManifest as TestnetManifestShape;
+
+    if (body.action === "simulate_policy") {
+      const address = (body.address || "").trim();
+      const amountUsdc = Number(body.amountUsdc);
+      if (!StrKey.isValidEd25519PublicKey(address)) {
+        return NextResponse.json(
+          { ok: false, error: "Provide a valid Stellar G... address." },
+          { status: 400 },
+        );
+      }
+      if (!Number.isFinite(amountUsdc) || amountUsdc <= 0) {
+        return NextResponse.json(
+          { ok: false, error: "Provide a positive USDC amount." },
+          { status: 400 },
+        );
+      }
+
+      const server = new rpc.Server(TESTNET_RPC_URL);
+      const ownerScVal = Address.fromString(address).toScVal();
+      const [rawPolicy, rawFrozen] = await Promise.all([
+        simulateReadOnlyCall(server, manifest.contractId, "get_policy", [ownerScVal]),
+        simulateReadOnlyCall(server, manifest.contractId, "is_frozen", [ownerScVal]),
+      ]);
+
+      const p = (rawPolicy ?? {}) as {
+        max_single?: bigint | number;
+        daily_limit?: bigint | number;
+        hold_threshold?: bigint | number;
+        hold_duration_secs?: bigint | number;
+        guardian?: string | null;
+      };
+      const maxSingle = BigInt(p.max_single ?? 0);
+      const dailyLimit = BigInt(p.daily_limit ?? 0);
+      const holdThreshold = BigInt(p.hold_threshold ?? 0);
+      const holdDurationSecs = Number(p.hold_duration_secs ?? 86_400);
+      const isFrozen = Boolean(rawFrozen);
+      const amountStroops = BigInt(Math.round(amountUsdc * 10_000_000));
+
+      let outcome:
+        | "BLOCKED_FROZEN"
+        | "BLOCKED_SINGLE_LIMIT"
+        | "BLOCKED_DAILY_LIMIT"
+        | "HELD_24H"
+        | "EXECUTE_IMMEDIATELY" = "EXECUTE_IMMEDIATELY";
+      if (isFrozen) {
+        outcome = "BLOCKED_FROZEN";
+      } else if (maxSingle > BigInt(0) && amountStroops > maxSingle) {
+        outcome = "BLOCKED_SINGLE_LIMIT";
+      } else if (dailyLimit > BigInt(0) && amountStroops > dailyLimit) {
+        outcome = "BLOCKED_DAILY_LIMIT";
+      } else if (holdThreshold > BigInt(0) && amountStroops >= holdThreshold) {
+        outcome = "HELD_24H";
+      }
+
+      return NextResponse.json({
+        ok: true,
+        address,
+        amountUsdc,
+        contractId: manifest.contractId,
+        isFrozen,
+        policy: {
+          maxSingleUsdc: stroopsToUsdc(maxSingle),
+          dailyLimitUsdc: stroopsToUsdc(dailyLimit),
+          holdThresholdUsdc: stroopsToUsdc(holdThreshold),
+          holdDurationSecs,
+          guardian: p.guardian ?? null,
+        },
+        outcome,
+      });
+    }
+
+    const handle = (body.handle || "@judge_demo").trim().slice(0, 64);
     const routerContractId =
       manifest.depositRouterContractId || manifest.contractId;
 
