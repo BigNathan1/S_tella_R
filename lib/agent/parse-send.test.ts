@@ -89,7 +89,7 @@ const CASES: Array<[string, object]> = [
   ],
   [
     "2348012345678",
-    { kind: "phone", whatsappNumber: "whatsapp:2348012345678" },
+    { kind: "invalid_phone", typed: "2348012345678" },
   ],
 
   // Invalid phone numbers (phone-shaped but invalid)
@@ -126,7 +126,7 @@ const CASES: Array<[string, object]> = [
     { kind: "phone", whatsappNumber: "whatsapp:+2348012345678" },
   ],
   [
-    "  GDJB...LIXAS  ",
+    "  GDJBUPILZLX6VWTSG7SCUT4EDUW4OYQ54W2PRWSL2HJKRAKDIQ3LIXAS  ",
     { kind: "address", address: "GDJBUPILZLX6VWTSG7SCUT4EDUW4OYQ54W2PRWSL2HJKRAKDIQ3LIXAS" },
   ],
 ];

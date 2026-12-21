@@ -958,7 +958,7 @@ mod prop_delegate_caps {
             let res = client.try_delegated_send(&owner, &delegate, &recipient, &send_amount);
 
             if delegate_can_send {
-                prop_assert_eq!(res, Ok(()));
+                prop_assert_eq!(res, Ok(Ok(())));
                 prop_assert_eq!(token.balance(&recipient), send_amount);
                 prop_assert_eq!(client.get_delegate_daily_spend(&owner, &delegate).spent, send_amount);
                 prop_assert_eq!(client.get_daily_spend(&owner).spent, send_amount);
@@ -1028,7 +1028,7 @@ mod prop_delegate_caps {
             let before_expiry = client.try_delegated_send(&owner, &delegate, &recipient, &send_amount);
             let can_send_before = send_amount <= delegate_max_single && send_amount <= delegate_daily_limit;
             if can_send_before {
-                prop_assert_eq!(before_expiry, Ok(()));
+                prop_assert_eq!(before_expiry, Ok(Ok(())));
             }
 
             // At/after expiry: must fail with DelegateExpired
@@ -1053,7 +1053,7 @@ mod prop_delegate_caps {
             let mut allowed = Vec::new(&env);
             let mut not_allowed = Vec::new(&env);
 
-            for i in 0..allowlist_size {
+            for _ in 0..allowlist_size {
                 allowed.push_back(Address::generate(&env));
             }
             for _ in 0..3 {
@@ -1065,7 +1065,7 @@ mod prop_delegate_caps {
             // Allowed recipients should succeed
             for recipient in allowed.iter() {
                 let res = client.try_delegated_send(&owner, &delegate, &recipient, &send_amount);
-                prop_assert_eq!(res, Ok(()));
+                prop_assert_eq!(res, Ok(Ok(())));
             }
 
             // Not-allowed recipients should fail
@@ -1116,7 +1116,7 @@ mod prop_delegate_caps {
 
             // Before revocation: should succeed
             let before = client.try_delegated_send(&owner, &delegate, &recipient, &send_amount);
-            prop_assert_eq!(before, Ok(()));
+            prop_assert_eq!(before, Ok(Ok(())));
 
             // Revoke
             client.revoke_delegate(&owner, &delegate);

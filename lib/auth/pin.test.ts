@@ -1,4 +1,3 @@
-import assert from "node:assert/strict";
 import { hashPin, verifyPin, isValidPin } from "./pin";
 
 const CHECKS: Array<[string, () => boolean]> = [
@@ -67,14 +66,14 @@ const ASYNC_CHECKS: Array<[string, () => Promise<boolean>]> = [
     "verifyPin returns true for correct PIN",
     async () => {
       const hash = await hashPin("1234");
-      return verifyPin("1234", hash) === true;
+      return (await verifyPin("1234", hash)) === true;
     },
   ],
   [
     "verifyPin returns false for incorrect PIN",
     async () => {
       const hash = await hashPin("1234");
-      return verifyPin("5678", hash) === false;
+      return (await verifyPin("5678", hash)) === false;
     },
   ],
   [
@@ -95,19 +94,19 @@ const ASYNC_CHECKS: Array<[string, () => Promise<boolean>]> = [
   [
     "verifyPin rejects malformed hash (wrong scheme)",
     async () => {
-      return verifyPin("1234", "bcrypt$10$salt$hash") === false;
+      return (await verifyPin("1234", "bcrypt$10$salt$hash")) === false;
     },
   ],
   [
     "verifyPin rejects malformed hash (wrong part count)",
     async () => {
-      return verifyPin("1234", "scrypt$16384$8$1$salt") === false;
+      return (await verifyPin("1234", "scrypt$16384$8$1$salt")) === false;
     },
   ],
   [
     "verifyPin rejects malformed hash (non-integer params)",
     async () => {
-      return verifyPin("1234", "scrypt$abc$8$1$salt$hash") === false;
+      return (await verifyPin("1234", "scrypt$abc$8$1$salt$hash")) === false;
     },
   ],
   [
@@ -116,7 +115,7 @@ const ASYNC_CHECKS: Array<[string, () => Promise<boolean>]> = [
       const hash = await hashPin("1234");
       const parts = hash.split("$");
       parts[5] = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
-      return verifyPin("1234", parts.join("$")) === false;
+      return (await verifyPin("1234", parts.join("$"))) === false;
     },
   ],
   [
@@ -124,13 +123,18 @@ const ASYNC_CHECKS: Array<[string, () => Promise<boolean>]> = [
     async () => {
       const { scrypt } = await import("node:crypto");
       const { promisify } = await import("node:util");
-      const scryptAsync = promisify(scrypt);
+      const scryptAsync = promisify(scrypt) as (
+        password: string | Buffer,
+        salt: string | Buffer,
+        keylen: number,
+        options?: { N: number; r: number; p: number },
+      ) => Promise<Buffer>;
 
       const salt = Buffer.from("aaaaaaaaaaaaaaaa", "base64");
       const key = await scryptAsync("1234", salt, 64, { N: 1024, r: 8, p: 1 });
       const customHash = ["scrypt", 1024, 8, 1, salt.toString("base64"), key.toString("base64")].join("$");
 
-      return verifyPin("1234", customHash) === true;
+      return (await verifyPin("1234", customHash)) === true;
     },
   ],
   [
@@ -138,7 +142,7 @@ const ASYNC_CHECKS: Array<[string, () => Promise<boolean>]> = [
     async () => {
       const pin = "0000";
       const hash = await hashPin(pin);
-      return verifyPin(pin, hash) === true;
+      return (await verifyPin(pin, hash)) === true;
     },
   ],
   [
@@ -146,7 +150,7 @@ const ASYNC_CHECKS: Array<[string, () => Promise<boolean>]> = [
     async () => {
       const pin = "12345678";
       const hash = await hashPin(pin);
-      return verifyPin(pin, hash) === true;
+      return (await verifyPin(pin, hash)) === true;
     },
   ],
   [
@@ -154,7 +158,7 @@ const ASYNC_CHECKS: Array<[string, () => Promise<boolean>]> = [
     async () => {
       const pin = "9999";
       const hash = await hashPin(pin);
-      return verifyPin(pin, hash) === true;
+      return (await verifyPin(pin, hash)) === true;
     },
   ],
 ];

@@ -66,7 +66,7 @@ async function run() {
     accessSync(binPath, constants.R_OK | constants.X_OK);
     const content = readFileSync(binPath, "utf8");
     assert.ok(
-      content.startsWith("#!/usr/bin/env node\n"),
+      /^#!\/usr\/bin\/env node\r?\n/.test(content),
       "bin entrypoint must start with #!/usr/bin/env node",
     );
   });
@@ -266,10 +266,16 @@ async function run() {
     const tempDir = mkdtempSync(join(tmpdir(), "stellar-tella-test-"));
     try {
       const binTarget = resolve(REPO_ROOT, "bin", "stellar-tella.mjs");
-      const symlinkPath = join(tempDir, "stellar-tella");
-      symlinkSync(binTarget, symlinkPath);
+      let cmd = join(tempDir, "stellar-tella");
+      let baseArgs: string[] = [];
+      if (process.platform === "win32") {
+        cmd = process.execPath;
+        baseArgs = [binTarget];
+      } else {
+        symlinkSync(binTarget, cmd);
+      }
 
-      const versionRes = spawnSync(symlinkPath, ["--version"], {
+      const versionRes = spawnSync(cmd, [...baseArgs, "--version"], {
         cwd: tempDir,
         encoding: "utf8",
       });
@@ -279,7 +285,7 @@ async function run() {
         `stellar-tella ${getCliVersion()}`,
       );
 
-      const helpRes = spawnSync(symlinkPath, ["--help"], {
+      const helpRes = spawnSync(cmd, [...baseArgs, "--help"], {
         cwd: tempDir,
         encoding: "utf8",
       });
@@ -287,8 +293,8 @@ async function run() {
       assert.ok(helpRes.stdout.includes("stellar tella <command>"));
 
       const muxedRes = spawnSync(
-        symlinkPath,
-        ["muxed", "--user", "@alice", "--network", "testnet"],
+        cmd,
+        [...baseArgs, "muxed", "--user", "@alice", "--network", "testnet"],
         {
           cwd: tempDir,
           encoding: "utf8",
@@ -301,7 +307,7 @@ async function run() {
         true,
       );
 
-      const badCmdRes = spawnSync(symlinkPath, ["unknown-subcommand"], {
+      const badCmdRes = spawnSync(cmd, [...baseArgs, "unknown-subcommand"], {
         cwd: tempDir,
         encoding: "utf8",
       });

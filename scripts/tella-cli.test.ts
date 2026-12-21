@@ -6,14 +6,14 @@
 
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { encodeMuxedContractAddress } from "@/lib/wallet/muxed-deposit";
 
 const CLI_PATH = path.resolve(process.cwd(), "scripts/tella-cli.ts");
-const TSX_BIN = path.resolve(
-  process.cwd(),
-  "node_modules/.bin",
-  process.platform === "win32" ? "tsx.cmd" : "tsx",
+const TSX_CLI = path.resolve(
+  path.dirname(createRequire(import.meta.url).resolve("tsx/package.json")),
+  "dist/cli.mjs",
 );
 
 const TESTNET_ROUTER =
@@ -31,7 +31,7 @@ interface CliResult {
 
 function runCli(args: string[]): CliResult {
   try {
-    const stdout = execFileSync(TSX_BIN, [CLI_PATH, ...args], {
+    const stdout = execFileSync(process.execPath, [TSX_CLI, CLI_PATH, ...args], {
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
     });

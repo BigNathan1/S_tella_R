@@ -246,7 +246,7 @@ impl TellaDepositRouter {
         if muxed_ids.len() != recipients.len() {
             return Err(Error::InvalidAmount);
         }
-        if muxed_ids.len() > 20 || muxed_ids.len() == 0 {
+        if muxed_ids.len() > 20 || muxed_ids.is_empty() {
             return Err(Error::InvalidAmount);
         }
 
@@ -689,13 +689,13 @@ mod test {
 
         client.batch_register_routes(&muxed_ids, &recipients);
 
+        // Verify events published for each route before subsequent read calls reset env.events()
+        let events = env.events().all().filter_by_contract(&client.address);
+        assert_eq!(events.events().len(), 3);
+
         assert_eq!(client.get_route(&100), Some(recipients.get(0).unwrap()));
         assert_eq!(client.get_route(&101), Some(recipients.get(1).unwrap()));
         assert_eq!(client.get_route(&102), Some(recipients.get(2).unwrap()));
-
-        // Verify events published for each route
-        let events = env.events().all().filter_by_contract(&client.address);
-        assert_eq!(events.len(), 3);
     }
 
     #[test]
@@ -728,8 +728,12 @@ mod test {
     fn batch_register_routes_rejects_over_20() {
         let (env, client, _admin, _token_id, _sender, _recipient) = setup();
 
-        let muxed_ids: soroban_sdk::Vec<u64> = (0..21).collect();
-        let recipients: soroban_sdk::Vec<Address> = (0..21).map(|_| Address::generate(&env)).collect();
+        let mut muxed_ids = soroban_sdk::Vec::new(&env);
+        let mut recipients = soroban_sdk::Vec::new(&env);
+        for i in 0..21u64 {
+            muxed_ids.push_back(i);
+            recipients.push_back(Address::generate(&env));
+        }
 
         assert_eq!(
             client.try_batch_register_routes(&muxed_ids, &recipients),
@@ -741,13 +745,17 @@ mod test {
     fn batch_register_routes_accepts_exactly_20() {
         let (env, client, _admin, _token_id, _sender, _recipient) = setup();
 
-        let muxed_ids: soroban_sdk::Vec<u64> = (0..20).collect();
-        let recipients: soroban_sdk::Vec<Address> = (0..20).map(|_| Address::generate(&env)).collect();
+        let mut muxed_ids = soroban_sdk::Vec::new(&env);
+        let mut recipients = soroban_sdk::Vec::new(&env);
+        for i in 0..20u64 {
+            muxed_ids.push_back(i);
+            recipients.push_back(Address::generate(&env));
+        }
 
         client.batch_register_routes(&muxed_ids, &recipients);
 
-        for i in 0..20 {
-            assert_eq!(client.get_route(&i), Some(recipients.get(i).unwrap()));
+        for i in 0..20u64 {
+            assert_eq!(client.get_route(&i), Some(recipients.get(i as u32).unwrap()));
         }
     }
 
