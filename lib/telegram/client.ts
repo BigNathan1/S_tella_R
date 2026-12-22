@@ -333,3 +333,68 @@ export async function sendTelegramDocument({
   }
   return String(data.result?.message_id ?? "");
 }
+
+/** One entry in the bot's `/` command menu (Telegram `BotCommand`). */
+export interface TelegramBotCommand {
+  /** Lowercase letters, digits and underscore, 1-32 chars (Telegram's rule). */
+  command: string;
+  /** 1-256 chars, shown beside the command in the menu. */
+  description: string;
+}
+
+/**
+ * The command menu @TellaStellarBot registers. Every entry resolves locally
+ * (lib/agent/fast-path.ts or the handler's local detectors), so a tap never
+ * falls through to "I didn't understand". Ordered by how often each is needed.
+ */
+export const TELEGRAM_BOT_COMMANDS: readonly TelegramBotCommand[] = [
+  { command: "start", description: "Start Tella and link your wallet" },
+  { command: "balance", description: "Check your USDC balance" },
+  { command: "send", description: "Send USDC to a number, address, or saved name" },
+  { command: "receive", description: "Get your address to receive USDC" },
+  { command: "muxed", description: "Your Protocol 30 W... deposit address" },
+  { command: "history", description: "See your recent transactions" },
+  { command: "pin", description: "Set or change your PIN" },
+  { command: "freeze", description: "Stop all outgoing money right now" },
+  { command: "help", description: "See everything I can do" },
+];
+
+const TELEGRAM_COMMAND_PATTERN = /^[a-z0-9_]{1,32}$/;
+
+/**
+ * Throws if any entry would be rejected by Telegram. Checked locally because
+ * Telegram reports a 400 without naming the offending entry.
+ */
+export function validateTelegramCommands(
+  commands: readonly TelegramBotCommand[],
+): void {
+  if (commands.length === 0 || commands.length > 100) {
+    throw new Error("Telegram accepts between 1 and 100 bot commands");
+  }
+  const seen = new Set<string>();
+  for (const c of commands) {
+    if (!TELEGRAM_COMMAND_PATTERN.test(c.command)) {
+      throw new Error(
+        `"${c.command}" is not a valid Telegram command (lowercase letters, digits and underscore, 1-32 chars)`,
+      );
+    }
+    if (c.description.length < 1 || c.description.length > 256) {
+      throw new Error(`Description for "/${c.command}" must be 1-256 characters`);
+    }
+    if (seen.has(c.command)) {
+      throw new Error(`Duplicate Telegram command "/${c.command}"`);
+    }
+    seen.add(c.command);
+  }
+}
+
+/**
+ * Replace the bot's command menu. Idempotent: Telegram overwrites the whole
+ * list, so re-running with the same input is a no-op.
+ */
+export async function setTelegramCommands(
+  commands: readonly TelegramBotCommand[],
+): Promise<void> {
+  validateTelegramCommands(commands);
+  await callTelegram("setMyCommands", { commands });
+}

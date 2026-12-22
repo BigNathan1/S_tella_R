@@ -517,6 +517,12 @@ that. Do not add an entry the bot cannot answer offline: a command in this
 menu is one tap away, so one that falls through to "I didn't understand" is
 worse than no entry at all.
 
+To register the BotFather-style menu (`/start`, `/balance`, `/send`, `/receive`,
+`/muxed`, `/history`, `/pin`, `/freeze`, `/help`) from the shared list in
+`lib/telegram/client.ts` instead, run `pnpm tsx --env-file=.env scripts/sync-telegram-commands.ts`
+(add `--dry-run` to print the JSON payload without calling Telegram). Telegram
+replaces the whole list on each call, so whichever script ran last wins.
+
 ### `0018_google_identity.sql` — apply BEFORE the code that uses it
 
 `tella_google_identity`, plus two more token kinds (`link_google`,
